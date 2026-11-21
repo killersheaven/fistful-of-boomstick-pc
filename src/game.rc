@@ -1,0 +1,28 @@
+#include <winver.h>
+#include "version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION FOB_VERSION_BIN
+PRODUCTVERSION FOB_VERSION_BIN
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      FOB_CREDIT
+      VALUE "FileDescription",  "Evil Dead: A Fistful of Boomstick (native PC port)"
+      VALUE "FileVersion",      FOB_VERSION_STR
+      VALUE "InternalName",     "fistful_of_boomstick"
+      VALUE "LegalCopyright",   FOB_COPYRIGHT
+      VALUE "OriginalFilename", "fistful_of_boomstick.exe"
+      VALUE "ProductName",      "Evil Dead: A Fistful of Boomstick - Killers' Heaven"
+      VALUE "ProductVersion",   FOB_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -1,0 +1,31 @@
+#include <winver.h>
+#include "../version.h"
+
+/* The Killers' Heaven logo: <uint32 width><uint32 height> then RGBA rows. */
+101 RCDATA "logo.rgba"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION FOB_VERSION_BIN
+PRODUCTVERSION FOB_VERSION_BIN
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      FOB_CREDIT
+      VALUE "FileDescription",  "Evil Dead: A Fistful of Boomstick - Launcher"
+      VALUE "FileVersion",      FOB_VERSION_STR
+      VALUE "InternalName",     "Launcher"
+      VALUE "LegalCopyright",   FOB_COPYRIGHT
+      VALUE "OriginalFilename", "Launcher.exe"
+      VALUE "ProductName",      "Evil Dead: A Fistful of Boomstick - Killers' Heaven"
+      VALUE "ProductVersion",   FOB_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

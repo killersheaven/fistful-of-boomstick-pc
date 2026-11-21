@@ -1,0 +1,563 @@
+diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
+index 8ae9b20..76aeccc 100644
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -530,6 +530,14 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
+             apu_wav_open(wav, secs ? atof(secs) : 0.0);
+     }
+ 
++    /* RECOMP_AUDIO_OFF=1: no host device at all (headless test hosts; Wine
++     * with no sound card crashes inside FAudio's CreateMasteringVoice). The
++     * APU still runs and RECOMP_AUDIO_WAV still records. */
++    if (apu_env_on("RECOMP_AUDIO_OFF")) {
++        fprintf(stderr, "[APU] host audio output off (RECOMP_AUDIO_OFF)\n");
++        return;
++    }
++
+     /* Try XAudio2 first (lower latency) */
+     if (xa2_init()) {
+         /* Pacing marks in samples (xa2_pacing_marks): high is all the
+diff --git a/src/input/keyboard.c b/src/input/keyboard.c
+index 99ffa12..bd497c1 100644
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -18,6 +18,7 @@
+  */
+ #include "keyboard.h"
+ #include "input_map.h"
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -159,6 +160,16 @@ void xbox_InputKeyboardBindings(InputBindings *b)
+             if (c >= 0 && r->vk[k] && b->count[c] < INPUT_BINDINGS_PER_CONTROL)
+                 b->key[c][b->count[c]++] = r->vk[k];
+     }
++    /* User bindings: RECOMP_KEYS_<control>="L, Space" replaces a control's
++     * keys (names as xbox_InputMap_KeyFromName reads them, "none" for
++     * nothing). A launcher writes these from its settings file. */
++    for (int c = 0; c < INPUT_CONTROL_COUNT; c++) {
++        char name[64];
++        const char *v;
++        snprintf(name, sizeof name, "RECOMP_KEYS_%s", xbox_InputMap_ControlName(c));
++        if ((v = getenv(name)) != NULL && *v)
++            xbox_InputMap_BindingsParse(b, c, v);
++    }
+ }
+ 
+ void xbox_InputKeyboardState(XBOX_INPUT_STATE *out)
+diff --git a/src/input/xinput_device.c b/src/input/xinput_device.c
+index 5175387..b5706ba 100644
+--- a/src/input/xinput_device.c
++++ b/src/input/xinput_device.c
+@@ -11,8 +11,10 @@
+  */
+ 
+ #include "xinput_xbox.h"
++#include "input_map.h"
+ #include "keyboard.h"
+ #include "mkb_input.h"
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -123,6 +125,72 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+     pState->Gamepad.sThumbRX = xi_state.Gamepad.sThumbRX;
+     pState->Gamepad.sThumbRY = xi_state.Gamepad.sThumbRY;
+ 
++    /* User remapping (RECOMP_PAD_<control>=<source>, RECOMP_PAD_DEADZONE_LEFT /
++     * _RIGHT, RECOMP_PAD_TRIGGER_THRESHOLD, RECOMP_PAD_SWAP_STICKS): the
++     * shared input_map rules over this pad. Off unless one is set. */
++    {
++        static int have = -1;
++        static InputPadMap map;
++        if (have < 0) {
++            char name[64];
++            const char *v;
++            have = 0;
++            xbox_InputMap_PadMapDefaults(&map);
++            for (int c = 0; c < INPUT_PAD_CONTROL_COUNT; c++) {
++                int src;
++                snprintf(name, sizeof name, "RECOMP_PAD_%s", xbox_InputMap_ControlName(c));
++                if ((v = getenv(name)) != NULL && *v
++                        && (src = xbox_InputMap_SourceFromName(v)) >= 0) {
++                    map.source[c] = (uint8_t)src;
++                    have = 1;
++                }
++            }
++            if ((v = getenv("RECOMP_PAD_DEADZONE_LEFT")) && *v)  { map.deadzone_left = (uint8_t)atoi(v); have = 1; }
++            if ((v = getenv("RECOMP_PAD_DEADZONE_RIGHT")) && *v) { map.deadzone_right = (uint8_t)atoi(v); have = 1; }
++            if ((v = getenv("RECOMP_PAD_TRIGGER_THRESHOLD")) && *v) { map.trigger_threshold = (uint8_t)atoi(v); have = 1; }
++            if ((v = getenv("RECOMP_PAD_SWAP_STICKS")) && *v == '1') {
++                map.left_stick = INPUT_STICK_RIGHT; map.right_stick = INPUT_STICK_LEFT; have = 1;
++            }
++        }
++        if (have) {
++            InputRaw raw;
++            WORD w = xi_state.Gamepad.wButtons;
++            const int16_t on = 32767;
++            memset(&raw, 0, sizeof raw);
++            raw.src[INPUT_SRC_SOUTH] = (w & XINPUT_GAMEPAD_A) ? on : 0;
++            raw.src[INPUT_SRC_EAST]  = (w & XINPUT_GAMEPAD_B) ? on : 0;
++            raw.src[INPUT_SRC_WEST]  = (w & XINPUT_GAMEPAD_X) ? on : 0;
++            raw.src[INPUT_SRC_NORTH] = (w & XINPUT_GAMEPAD_Y) ? on : 0;
++            raw.src[INPUT_SRC_BACK]  = (w & XINPUT_GAMEPAD_BACK) ? on : 0;
++            raw.src[INPUT_SRC_START] = (w & XINPUT_GAMEPAD_START) ? on : 0;
++            raw.src[INPUT_SRC_LEFT_STICK_CLICK]  = (w & XINPUT_GAMEPAD_LEFT_THUMB) ? on : 0;
++            raw.src[INPUT_SRC_RIGHT_STICK_CLICK] = (w & XINPUT_GAMEPAD_RIGHT_THUMB) ? on : 0;
++            raw.src[INPUT_SRC_LEFT_SHOULDER]  = (w & XINPUT_GAMEPAD_LEFT_SHOULDER) ? on : 0;
++            raw.src[INPUT_SRC_RIGHT_SHOULDER] = (w & XINPUT_GAMEPAD_RIGHT_SHOULDER) ? on : 0;
++            raw.src[INPUT_SRC_DPAD_UP]    = (w & XINPUT_GAMEPAD_DPAD_UP) ? on : 0;
++            raw.src[INPUT_SRC_DPAD_DOWN]  = (w & XINPUT_GAMEPAD_DPAD_DOWN) ? on : 0;
++            raw.src[INPUT_SRC_DPAD_LEFT]  = (w & XINPUT_GAMEPAD_DPAD_LEFT) ? on : 0;
++            raw.src[INPUT_SRC_DPAD_RIGHT] = (w & XINPUT_GAMEPAD_DPAD_RIGHT) ? on : 0;
++            raw.src[INPUT_SRC_LEFT_TRIGGER]  = (int16_t)(xi_state.Gamepad.bLeftTrigger * 32767 / 255);
++            raw.src[INPUT_SRC_RIGHT_TRIGGER] = (int16_t)(xi_state.Gamepad.bRightTrigger * 32767 / 255);
++#define FOB_POS(v) ((int16_t)((v) > 0 ? (v) : 0))
++#define FOB_NEG(v) ((int16_t)((v) < 0 ? ((v) == -32768 ? 32767 : -(v)) : 0))
++            raw.src[INPUT_SRC_LSTICK_UP]    = FOB_POS(xi_state.Gamepad.sThumbLY);
++            raw.src[INPUT_SRC_LSTICK_DOWN]  = FOB_NEG(xi_state.Gamepad.sThumbLY);
++            raw.src[INPUT_SRC_LSTICK_RIGHT] = FOB_POS(xi_state.Gamepad.sThumbLX);
++            raw.src[INPUT_SRC_LSTICK_LEFT]  = FOB_NEG(xi_state.Gamepad.sThumbLX);
++            raw.src[INPUT_SRC_RSTICK_UP]    = FOB_POS(xi_state.Gamepad.sThumbRY);
++            raw.src[INPUT_SRC_RSTICK_DOWN]  = FOB_NEG(xi_state.Gamepad.sThumbRY);
++            raw.src[INPUT_SRC_RSTICK_RIGHT] = FOB_POS(xi_state.Gamepad.sThumbRX);
++            raw.src[INPUT_SRC_RSTICK_LEFT]  = FOB_NEG(xi_state.Gamepad.sThumbRX);
++#undef FOB_POS
++#undef FOB_NEG
++            raw.lx = xi_state.Gamepad.sThumbLX; raw.ly = xi_state.Gamepad.sThumbLY;
++            raw.rx = xi_state.Gamepad.sThumbRX; raw.ry = xi_state.Gamepad.sThumbRY;
++            xbox_InputMap_PadMap(&map, &raw, &pState->Gamepad);
++        }
++    }
++
+     if (dwPort == 0)
+         keyboard_merge(pState);
+ 
+diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
+index 87788ed..382093d 100644
+--- a/src/kernel/nv2a_backend.h
++++ b/src/kernel/nv2a_backend.h
+@@ -51,6 +51,9 @@ typedef struct {
+      * a linear texture) and the raw SET_TEXTURE_FILTER word (MIN in bits
+      * 16-23). A back end that ignores them samples level 0. */
+     uint32_t levels, filter;
++    /* Appended for draw_ex: P8's palette (guest address of 256 D3DCOLORs),
++     * cube map (six faces), and the border colour. */
++    uint32_t palette, cube, border;
+ } Nv2aTexture;
+ 
+ typedef struct {
+@@ -89,6 +92,38 @@ typedef struct {
+     const Nv2aRenderState *state;
+ } Nv2aBatch;
+ 
++/* ---- the extended draw: everything the register combiners read ---------
++ *
++ * draw_ex, when a back end sets it, replaces draw. Each vertex carries what
++ * the vertex program (or the fixed-function unit) produced, so a back end can
++ * run the NV2A's pixel pipeline itself -- the four texture stages by their
++ * SHADER_STAGE_PROGRAM modes and the register combiners -- on the GPU. */
++#include "nv2a_combiner.h"
++
++typedef struct {
++    float pos[4];      /* x, y surface pixels; z window z (0..zmax); w clip w (> 0) */
++    float d0[4], d1[4];/* diffuse and specular, r g b a in [0,1] */
++    float fog;         /* fog factor after the fog unit: 1 no fog, 0 full fog */
++    float pad[3];
++    float tex[4][4];   /* stage texture coordinates s t r q, as the program wrote them */
++} Nv2aVertexEx;
++
++#define NV2A_BATCH_TEXELS  0x1u  /* tex[0] is in texels, whatever the format */
++#define NV2A_BATCH_RC      0x2u  /* run `rc`; otherwise texture 0 * diffuse */
++
++typedef struct {
++    const Nv2aVertexEx    *vertices;   /* triangle list */
++    uint32_t               count;
++    const Nv2aRenderState *state;
++    const Nv2aCombiner    *rc;         /* valid with NV2A_BATCH_RC */
++    Nv2aTexture            tex[4];
++    uint32_t               tex_valid;  /* bit per stage */
++    float                  fog_color[4];
++    uint32_t               zmax;       /* 0xFFFF (Z16) or 0xFFFFFF (Z24S8) */
++    uint32_t               flags;
++    uint32_t               clip_x, clip_y, clip_w, clip_h;  /* scissor, real pixels */
++} Nv2aBatchEx;
++
+ typedef struct {
+     /* flags: CLEAR_SURFACE bits (Z 0x1, stencil 0x2, colour 0xF0).
+      * zstencil: SET_ZSTENCIL_CLEAR_VALUE (depth in the top 24 bits for Z24S8). */
+@@ -96,6 +131,10 @@ typedef struct {
+                   uint32_t flags, uint32_t argb, uint32_t zstencil);
+     void (*draw)(const Nv2aSurface *s, const Nv2aBatch *b);
+     void (*flip)(void);
++    /* Optional, appended. draw_ex replaces draw when set. present names the
++     * surface the flip shows (the one most recently drawn), before flip(). */
++    void (*draw_ex)(const Nv2aSurface *s, const Nv2aBatchEx *b);
++    void (*present)(uint32_t color_va, uint32_t pitch, uint32_t aa_sy);
+ } Nv2aBackend;
+ 
+ /* Register (or, with NULL, remove) the back end. Call before the title starts
+diff --git a/src/kernel/nv2a_flip_hold.c b/src/kernel/nv2a_flip_hold.c
+index 4d4710f..5f5d7e5 100644
+--- a/src/kernel/nv2a_flip_hold.c
++++ b/src/kernel/nv2a_flip_hold.c
+@@ -1,3 +1,5 @@
++#include <stdio.h>
++#include <stdlib.h>
+ /*
+  * nv2a_flip_hold.c - when a flip may complete (see nv2a_flip_hold.h).
+  */
+@@ -63,6 +65,15 @@ int xbox_FlipHoldStall(XboxFlipHold *h, uint32_t count, uint64_t now_ns,
+         return 0;
+     }
+     h->target = h->last_flip + interval;
++    {
++        static int n = -1;
++        extern uint32_t xbox_VblankCount(void);
++        static int from;
++        if (n < 0) { const char *e = getenv("RECOMP_FLIP_TRACE"); n = e ? 0 : 1000000; from = e ? atoi(e) : 0; }
++        if (n++ >= from && n <= from + 24)
++            fprintf(stderr, "[FLIPTRACE] walk_vbl %u now %u last_flip %u target %u\n",
++                    count, xbox_VblankCount(), h->last_flip, h->target);
++    }
+     /* D3D pushes a late frame to the next vblank, except ONE_OR_IMMEDIATE
+      * (interval 1 with IMMEDIATE), which flips at once when it is late. */
+     if (h->edge && !immediate && (int32_t)(count + 1u - h->target) > 0)
+diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
+index 57e8f8e..02f8b82 100644
+--- a/src/kernel/nv2a_pb_exec.c
++++ b/src/kernel/nv2a_pb_exec.c
+@@ -794,7 +794,7 @@ void nv2a_backend_register(const Nv2aBackend *backend)
+ 
+ static int backend_draws(void)
+ {
+-    return s_backend && s_backend->draw;
++    return s_backend && (s_backend->draw || s_backend->draw_ex);
+ }
+ 
+ static void current_surface(Nv2aSurface *out)
+@@ -2163,6 +2163,21 @@ static int s_xf_no_tex;
+ static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
+ static uint32_t   s_bcount;
+ 
++static Nv2aVertexEx *s_bxverts;  /* draw_ex: the same slots, full vertices */
++static int s_bx_texels;          /* the batch's tex[0] is in texels (screen space) */
++
++static int backend_ex(void) { return s_backend && s_backend->draw_ex; }
++
++static Nv2aVertexEx *backend_slot_ex(void)
++{
++    if (!s_bxverts
++        && !(s_bxverts = (Nv2aVertexEx *)calloc(NV_BACKEND_MAX_VERTS, sizeof *s_bxverts)))
++        return NULL;
++    if (s_bcount + 3 > NV_BACKEND_MAX_VERTS)
++        return NULL;
++    return &s_bxverts[s_bcount];
++}
++
+ static Nv2aVertex *backend_slot(void)
+ {
+     if (!s_bverts
+@@ -2203,6 +2218,55 @@ static void backend_flush(int textured)
+         return;
+     current_surface(&surf);
+     current_render_state(&rs);
++    if (backend_ex()) {
++        static Nv2aBatchEx bx;
++        static int no_rc = -1;
++        int st;
++        if (no_rc < 0)
++            no_rc = getenv("RECOMP_NO_COMBINERS") != NULL;
++        memset(&bx, 0, sizeof bx);
++        bx.vertices = s_bxverts;
++        bx.count = s_bcount;
++        bx.state = &rs;
++        bx.rc = &s_gpu.rc;
++        if (s_gpu.rc_seen && !no_rc && !s_bx_texels)
++            bx.flags |= NV2A_BATCH_RC;
++        if (s_bx_texels)
++            bx.flags |= NV2A_BATCH_TEXELS;
++        for (st = 0; st < 4; st++) {
++            const Texture *t = &s_gpu.texs[st];
++            int used = (bx.flags & NV2A_BATCH_RC)
++                     ? ((s_gpu.rc.stage_program >> (st * 5)) & 0x1F) != 0
++                     : (st == 0 && textured);
++            if (!used || !t->valid)
++                continue;
++            bx.tex[st].offset = t->offset;
++            bx.tex[st].width  = t->width;
++            bx.tex[st].height = t->height;
++            bx.tex[st].pitch  = t->pitch;
++            bx.tex[st].color  = t->color;
++            bx.tex[st].addr_u = t->addr_u;
++            bx.tex[st].addr_v = t->addr_v;
++            bx.tex[st].levels = t->pitch ? 1 : t->levels;
++            bx.tex[st].filter = t->filter;
++            bx.tex[st].palette = t->palette;
++            bx.tex[st].cube   = (uint32_t)t->cube;
++            bx.tex[st].border = t->border;
++            bx.tex_valid |= 1u << st;
++        }
++        /* FOG_COLOR is R in bits 0-7, the reverse of a D3DCOLOR. */
++        nv2a_rc_unpack(s_gpu.fog_color, bx.fog_color);
++        { float r = bx.fog_color[2]; bx.fog_color[2] = bx.fog_color[0]; bx.fog_color[0] = r; }
++        bx.zmax = ((s_gpu.format >> 4) & 0xF) == 1 ? 0xFFFFu : 0xFFFFFFu;
++        bx.clip_x = s_gpu.clip_x; bx.clip_y = s_gpu.clip_y;
++        bx.clip_w = s_gpu.clip_w; bx.clip_h = s_gpu.clip_h;
++        s_backend->draw_ex(&surf, &bx);
++        s_gpu.tris_drawn += s_bcount / 3;
++        s_bcount = 0;
++        s_bx_texels = 0;
++        note_drawn();
++        return;
++    }
+     batch.vertices = s_bverts;
+     batch.count = s_bcount;
+     batch.texture = NULL;
+@@ -2248,6 +2312,29 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
+             && fetch_texcoord(i1, uv[1])
+             && fetch_texcoord(i2, uv[2]);
+ 
++    if (backend_ex()) {                    /* a back end runs the pixels */
++        Nv2aVertexEx *o = backend_slot_ex();
++        const uint32_t ix[3] = { i0, i1, i2 };
++        int k;
++        if (!o)
++            return;
++        for (k = 0; k < 3; k++) {
++            float rhw = p[k][3];
++            memset(&o[k], 0, sizeof o[k]);
++            o[k].pos[0] = p[k][0];
++            o[k].pos[1] = p[k][1];
++            o[k].pos[2] = p[k][2];
++            o[k].pos[3] = (rhw > 0.0f && rhw == rhw && !isinf(rhw)) ? 1.0f / rhw : 1.0f;
++            nv2a_rc_unpack(vertex_color(ix[k]), o[k].d0);
++            o[k].fog = 1.0f;
++            o[k].tex[0][0] = textured ? uv[k][0] : 0.0f;
++            o[k].tex[0][1] = textured ? uv[k][1] : 0.0f;
++            o[k].tex[0][3] = 1.0f;
++        }
++        s_bx_texels = 1;
++        s_bcount += 3;
++        return;
++    }
+     if (backend_draws()) {                 /* a back end rasterises */
+         Nv2aVertex *o = backend_slot();
+         const uint32_t ix[3] = { i0, i1, i2 };
+@@ -3079,6 +3166,23 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+         s_gpu.xf_degenerate++;
+         return;
+     }
++    if (backend_ex()) {                        /* a back end runs the pixels */
++        Nv2aVertexEx *o = backend_slot_ex();
++        if (o) {
++            for (k = 0; k < 3; k++) {
++                memcpy(o[k].pos, v[k]->pos, sizeof o[k].pos);
++                memcpy(o[k].d0, v[k]->d0, sizeof o[k].d0);
++                memcpy(o[k].d1, v[k]->d1, sizeof o[k].d1);
++                o[k].fog = fog_factor(v[k]->fog[0]);
++                o[k].pad[0] = o[k].pad[1] = o[k].pad[2] = 0.0f;
++                memcpy(o[k].tex, v[k]->tex, sizeof o[k].tex);
++                if (s_xf_no_tex)
++                    memset(o[k].tex, 0, sizeof o[k].tex);
++            }
++            s_bcount += 3;
++        }
++        return;
++    }
+     if (backend_draws()) {                     /* a back end rasterises */
+         Nv2aVertex *o = backend_slot();
+         if (o) {
+@@ -4545,7 +4649,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                                                : s_gpu.color_offset;
+             uint32_t pitch = s_gpu.drawn_offset ? s_gpu.drawn_pitch
+                                                 : s_gpu.pitch;
+-            if (done) {
++            if (done && s_backend && s_backend->present) {
++                s_backend->present(dma_resolve(done), pitch,
++                                   s_gpu.aa_sy > 1.5f ? 2 : 1);
++            } else if (done) {
+                 xbox_FramebufferWindowSet(dma_resolve(done), pitch);
+                 xbox_FramebufferWindowSetAA(s_gpu.aa_sy > 1.5f ? 2 : 1);
+                 xbox_FramebufferWindowPresent(dma_resolve(done), pitch);
+@@ -4891,7 +4998,9 @@ void nv2a_pb_exec_report(void)
+         /* Frames per second of guest time, from flips between reports. */
+         static uint32_t last_flips;
+         static unsigned long last_ms;
+-        unsigned long now = (unsigned long)(clock() * 1000.0 / CLOCKS_PER_SEC);
++        /* Wall time, not clock(): clock() is the process's CPU time summed
++         * over every thread on POSIX, so two busy threads halve the rate. */
++        unsigned long now = (unsigned long)(xbox_HostNowNs() / 1000000ull);
+         if (last_ms && now > last_ms)
+             fprintf(stderr, "[GPU] %.2f fps (%u flips)%c",
+                     (s_gpu.flips - last_flips) * 1000.0 / (now - last_ms),
+diff --git a/src/kernel/nv2a_vsh_interp.c b/src/kernel/nv2a_vsh_interp.c
+index c7fd25d..e4c9ad0 100644
+--- a/src/kernel/nv2a_vsh_interp.c
++++ b/src/kernel/nv2a_vsh_interp.c
+@@ -366,6 +366,12 @@ static void vsh_init_regs(vec4 temp[12], vec4 *opos, float outregs[13][4])
+ {
+     memset(temp, 0, 12 * sizeof *temp);
+     memset(opos, 0, sizeof *opos);
++    /* oPos starts at (0,0,0,1), as xemu initialises it. A program that writes
++     * only oPos.xy (Evil Dead: A Fistful of Boomstick's 2D sprite program:
++     * mad oPos.xy, v0, 2, -1, then D3D's screen-space epilogue) otherwise
++     * reaches the epilogue's rcc with w = 0, and every vertex lands at
++     * +-1e22. */
++    opos->v[3] = 1.0f;
+     memset(outregs, 0, 13 * sizeof *outregs);
+     outregs[3][3] = outregs[4][3] = 1.0f;      /* colours default opaque */
+     /* Unwritten texture coordinates are (0,0,0,1), as xemu initialises them:
+diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
+index 0f1c02e..cc6c317 100644
+--- a/src/kernel/xbox_memory_layout.c
++++ b/src/kernel/xbox_memory_layout.c
+@@ -746,7 +746,7 @@ static void ac97_arm_write_trap(void)
+     return;
+ #endif
+     g_ac97_page = (char *)g_mcpx_memory + AC97_NABM_OFFSET;
+-#if !defined(_WIN32) && defined(__aarch64__)
++#if !defined(_WIN32) && (defined(__aarch64__) || (defined(__x86_64__) && defined(__linux__)))
+     (void)old;
+     g_ac97_hsize = (size_t)sysconf(_SC_PAGESIZE);
+     if (g_ac97_hsize < AC97_TRAP_BYTES)
+diff --git a/src/platform/mmio_decode.h b/src/platform/mmio_decode.h
+index 1916156..39706e4 100644
+--- a/src/platform/mmio_decode.h
++++ b/src/platform/mmio_decode.h
+@@ -30,14 +30,54 @@
+ 
+ #include <stdint.h>
+ 
++#if defined(_WIN32) || (defined(__x86_64__) && defined(__linux__))
+ #if defined(_WIN32)
+ #include <windows.h>
++typedef PCONTEXT MMIO_CTX_PTR;
++#else
++/* x86-64 Linux: the same decoder over a CONTEXT-shaped copy of the signal
++ * handler's ucontext (mmio_ctx_load / mmio_ctx_store). */
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include <stddef.h>
++#include <ucontext.h>
++/* glibc x86-64 gregs indices (REG_* needs _GNU_SOURCE before the first
++ * <ucontext.h>, which an includer may not have set). */
++enum { MMIO_G_R8 = 0, MMIO_G_R9 = 1, MMIO_G_R10 = 2, MMIO_G_R11 = 3, MMIO_G_R12 = 4, MMIO_G_R13 = 5, MMIO_G_R14 = 6, MMIO_G_R15 = 7, MMIO_G_RDI = 8, MMIO_G_RSI = 9, MMIO_G_RBP = 10, MMIO_G_RBX = 11, MMIO_G_RDX = 12, MMIO_G_RAX = 13, MMIO_G_RCX = 14, MMIO_G_RSP = 15, MMIO_G_RIP = 16, MMIO_G_EFL = 17 };
++typedef struct mmio_x64_ctx {
++    uint64_t Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi;
++    uint64_t R8, R9, R10, R11, R12, R13, R14, R15, Rip;
++    uint32_t EFlags;
++} mmio_x64_ctx, *MMIO_CTX_PTR;
++
++static inline void mmio_ctx_load(mmio_x64_ctx *c, const ucontext_t *uc)
++{
++    const greg_t *g = uc->uc_mcontext.gregs;
++    c->Rax = g[MMIO_G_RAX]; c->Rcx = g[MMIO_G_RCX]; c->Rdx = g[MMIO_G_RDX]; c->Rbx = g[MMIO_G_RBX];
++    c->Rsp = g[MMIO_G_RSP]; c->Rbp = g[MMIO_G_RBP]; c->Rsi = g[MMIO_G_RSI]; c->Rdi = g[MMIO_G_RDI];
++    c->R8  = g[MMIO_G_R8];  c->R9  = g[MMIO_G_R9];  c->R10 = g[MMIO_G_R10]; c->R11 = g[MMIO_G_R11];
++    c->R12 = g[MMIO_G_R12]; c->R13 = g[MMIO_G_R13]; c->R14 = g[MMIO_G_R14]; c->R15 = g[MMIO_G_R15];
++    c->Rip = g[MMIO_G_RIP]; c->EFlags = (uint32_t)g[MMIO_G_EFL];
++}
++
++static inline void mmio_ctx_store(const mmio_x64_ctx *c, ucontext_t *uc)
++{
++    greg_t *g = uc->uc_mcontext.gregs;
++    g[MMIO_G_RAX] = c->Rax; g[MMIO_G_RCX] = c->Rcx; g[MMIO_G_RDX] = c->Rdx; g[MMIO_G_RBX] = c->Rbx;
++    g[MMIO_G_RSP] = c->Rsp; g[MMIO_G_RBP] = c->Rbp; g[MMIO_G_RSI] = c->Rsi; g[MMIO_G_RDI] = c->Rdi;
++    g[MMIO_G_R8]  = c->R8;  g[MMIO_G_R9]  = c->R9;  g[MMIO_G_R10] = c->R10; g[MMIO_G_R11] = c->R11;
++    g[MMIO_G_R12] = c->R12; g[MMIO_G_R13] = c->R13; g[MMIO_G_R14] = c->R14; g[MMIO_G_R15] = c->R15;
++    g[MMIO_G_RIP] = c->Rip;
++    g[MMIO_G_EFL] = (g[MMIO_G_EFL] & ~(greg_t)0xFFFFFFFF) | c->EFlags;
++}
++#endif
+ 
+ /* Service one register access. dev is passed straight back to the callbacks. */
+ typedef uint64_t (*mmio_read_fn)(void *dev, uint32_t off, int size);
+ typedef void     (*mmio_write_fn)(void *dev, uint32_t off, uint64_t val, int size);
+ 
+-static inline uint64_t *mmio_ctx_reg(PCONTEXT c, int reg)
++static inline uint64_t *mmio_ctx_reg(MMIO_CTX_PTR c, int reg)
+ {
+     switch (reg & 0xF) {
+     case 0:  return (uint64_t *)&c->Rax;   case 1:  return (uint64_t *)&c->Rcx;
+@@ -80,7 +120,7 @@ static inline uint64_t mmio_size_mask(int size)
+ /* a OP b at the given width, with the flags a following jcc reads: ZF, SF, CF
+  * and OF. PF and AF are left alone; nothing branches on them after a register
+  * read. The logical operations clear CF and OF, as the hardware does. */
+-static inline uint64_t mmio_alu(PCONTEXT ctx, int op, uint64_t a, uint64_t b,
++static inline uint64_t mmio_alu(MMIO_CTX_PTR ctx, int op, uint64_t a, uint64_t b,
+                                 int size)
+ {
+     uint64_t m = mmio_size_mask(size), sign = 1ULL << (size * 8 - 1), r;
+@@ -112,7 +152,7 @@ static inline uint64_t mmio_alu(PCONTEXT ctx, int op, uint64_t a, uint64_t b,
+ 
+ /* A general register at an operand width. Without a REX prefix, byte
+  * registers 4-7 are AH, CH, DH and BH -- bits 15:8 of registers 0-3. */
+-static inline uint64_t mmio_get_reg(PCONTEXT c, int reg, int size, int has_rex)
++static inline uint64_t mmio_get_reg(MMIO_CTX_PTR c, int reg, int size, int has_rex)
+ {
+     if (size == 1 && !has_rex && reg >= 4 && reg < 8)
+         return (*mmio_ctx_reg(c, reg - 4) >> 8) & 0xFF;
+@@ -121,7 +161,7 @@ static inline uint64_t mmio_get_reg(PCONTEXT c, int reg, int size, int has_rex)
+ 
+ /* Write with x86-64 width rules: a 32-bit write zeroes bits 63:32, an 8- or
+  * 16-bit write merges into what was there. */
+-static inline void mmio_set_reg(PCONTEXT c, int reg, uint64_t v, int size,
++static inline void mmio_set_reg(MMIO_CTX_PTR c, int reg, uint64_t v, int size,
+                                 int has_rex)
+ {
+     uint64_t *d;
+@@ -159,7 +199,7 @@ static inline uint64_t mmio_imm(const uint8_t *p, int size, int *len)
+  * once; a memory-destination form reads, then writes (CMP and TEST only
+  * read). ADC/SBB, the rest of F6/F7 (NOT/NEG/MUL/DIV), string moves and
+  * anything else return 0. */
+-static inline int mmio_emulate(PCONTEXT ctx, uint32_t off, void *dev,
++static inline int mmio_emulate(MMIO_CTX_PTR ctx, uint32_t off, void *dev,
+                                mmio_read_fn rd, mmio_write_fn wr)
+ {
+     const uint8_t *ip = (const uint8_t *)ctx->Rip;
+@@ -290,5 +330,5 @@ static inline int mmio_emulate(PCONTEXT ctx, uint32_t off, void *dev,
+     }
+ }
+ 
+-#endif /* _WIN32 */
++#endif /* _WIN32 || x86-64 Linux */
+ #endif /* MMIO_DECODE_H */
+diff --git a/src/platform/mmio_decode_x86_64.h b/src/platform/mmio_decode_x86_64.h
+index 1f9836e..150c990 100644
+--- a/src/platform/mmio_decode_x86_64.h
++++ b/src/platform/mmio_decode_x86_64.h
+@@ -236,6 +236,22 @@ static inline void mmio_x86_report_undecoded(mmio_ctx_t *uc)
+     fflush(stderr);
+ }
+ 
++/* Fallback for what this decoder does not cover (read-modify-write ALU forms
++ * such as AND r32, [mem] -- 23 /r -- which clang emits against device
++ * registers): the Windows decoder (mmio_decode.h, which also handles the
++ * ALU/test/compare forms), run over a CONTEXT-shaped copy of the ucontext. */
++#include "mmio_decode.h"
++static inline int mmio_x86_win_fallback(mmio_ctx_t *uc, uint32_t off, void *dev,
++                                        mmio_x86_read_fn rd, mmio_x86_write_fn wr)
++{
++    mmio_x64_ctx c;
++    mmio_ctx_load(&c, uc);
++    if (!mmio_emulate(&c, off, dev, rd, wr))
++        return 0;
++    mmio_ctx_store(&c, uc);
++    return 1;
++}
++
+ /* 1 if the instruction at RIP was serviced against (rd, wr) and RIP advanced.
+  * off is the device offset of the faulting data address (from si_addr). */
+ static inline int mmio_emulate_x86_64(mmio_ctx_t *uc, uint32_t off, void *dev,
+@@ -447,6 +463,8 @@ static inline int mmio_emulate_x86_64(mmio_ctx_t *uc, uint32_t off, void *dev,
+     }
+ 
+ undecoded:
++    if (mmio_x86_win_fallback(uc, off, dev, rd, wr))
++        return 1;
+     mmio_x86_report_undecoded(uc);
+     return 0;
+ }

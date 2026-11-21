@@ -1,0 +1,48 @@
+# Evil Dead: A Fistful of Boomstick — native PC port
+
+**A Killers' Heaven project.** Unofficial PC recompilation (c) 2026 Killers' Heaven.
+
+This is a static recompilation of the Xbox version (2003; USA/Europe, NTSC 60 Hz, Redump-verified XISO).
+It uses [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) v0.18.0 (commit 37b61d5) plus the patch in `patches/`.
+No game data is included; you need your own disc.
+
+## Status (v0.2.0, 2026-11-21)
+- The game boots through the logos, movies and menus into gameplay with sound and input.
+- The Direct3D 11 renderer runs at a locked 60 fps.
+  - It ports the NV2A register combiners to an HLSL uber-shader.
+  - It caches textures by hash and supports render-to-texture.
+- The CPU rasteriser from the toolkit is still available (`renderer = cpu`).
+- The Win32 launcher sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
+  Its settings go to `settings.ini`.
+- Planned: PS2 version support.
+
+## Layout
+- `regen.sh`: re-runs the lift pipeline and rebuilds. `SKIP_DISASM=1` only re-lifts.
+  Generated code goes to `src/recomp/gen/` and is not committed.
+- `config/seed_functions.json`: entry points found at runtime (the main thread start and the XPP target).
+- `src/main.c`: the host entry point, the portable fault handler and the default environment.
+- `src/settings.c`: reads `settings.ini` into environment switches.
+- `src/recomp_manual.c`: title hooks. D3D_BlockOnTime uses the GPU semaphore.
+- `src/gpu/fob_d3d11.cpp`: the Direct3D 11 backend for the NV2A pushbuffer executor.
+- `src/launcher/`: the launcher. `logo.rgba` is generated from `assets/killers-heaven-logo.png`.
+- `patches/xboxrecomp-fob.patch`: changes to the toolkit:
+  - the backend `draw_ex` and `present` hooks
+  - x86-64 trapped MMIO for the APU, AC'97 and OHCI
+  - oPos w=1
+  - the audio-off switch
+  - keyboard and controller remapping
+  - the wall-clock fps counter
+
+## Build (Windows exes, cross-compiled with llvm-mingw)
+```
+git clone https://github.com/sp00nznet/xboxrecomp && (cd xboxrecomp && git checkout 37b61d5 && git apply ../patches/xboxrecomp-fob.patch)
+XBE=/path/to/default.xbe ./regen.sh          # lift the XBE into src/recomp/gen
+cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DXBOXRECOMP_DIR=$PWD/xboxrecomp
+cmake --build build-win -j
+```
+Put `Launcher.exe` and `fistful_of_boomstick.exe` next to a `game/` folder that holds the disc files.
+
+## Credits
+Killers' Heaven: project and PC port.
+Built on xboxrecomp (MIT; the APU and NV2A register code is LGPL-2.1, from xemu).
+Evil Dead is a trademark of its respective owners. This is an unofficial fan project.
