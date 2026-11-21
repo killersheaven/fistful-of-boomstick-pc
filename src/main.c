@@ -360,6 +360,7 @@ static void fob_default_env(void)
         { "RECOMP_TITLE_KEVENTS", "1" }, { "RECOMP_PB_EXEC", "1" },
         { "RECOMP_VBLANK", "paced" }, { "RECOMP_KEYBOARD", "1" },
         { "RECOMP_FLIP_PACING", "1" },
+        { "RECOMP_WINDOW_TITLE", "Evil Dead: A Fistful of Boomstick - Killers' Heaven Recomp" },
     };
     size_t i;
     for (i = 0; i < sizeof defs / sizeof defs[0]; i++)

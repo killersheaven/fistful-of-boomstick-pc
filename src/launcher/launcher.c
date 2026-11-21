@@ -46,9 +46,84 @@ static struct {
     InputPadMap pad;
 } S;
 
-static const char *k_windows[] = { "960x720", "1280x960", "1440x1080", "1600x1200",
-                                   "1920x1080", "2560x1440", "3840x2160" };
-#define N_WINDOWS (int)(sizeof k_windows / sizeof k_windows[0])
+/* Window sizes: the resolutions this monitor reports (no larger than the
+ * desktop), each shown with its aspect ratio. Filled by build_windows(). */
+#define MAX_WINDOWS 40
+static char g_win_key[MAX_WINDOWS][16], g_win_label[MAX_WINDOWS][48];
+static const char *k_windows[MAX_WINDOWS], *k_window_labels[MAX_WINDOWS];
+static int N_WINDOWS, g_win_default;
+
+static const char *aspect_name(int w, int h)
+{
+    static char buf[16];
+    int a = w * 100 / h;
+    if (a == 133) return "4:3";
+    if (a == 125) return "5:4";
+    if (a == 177) return "16:9";
+    if (a == 160) return "16:10";
+    if (a >= 233 && a <= 240) return "21:9";
+    snprintf(buf, sizeof buf, "%d.%02d:1", a / 100, a % 100);
+    return buf;
+}
+
+static int add_window(int w, int h)
+{
+    int i;
+    for (i = 0; i < N_WINDOWS; i++) {
+        int ww, hh;
+        sscanf(g_win_key[i], "%dx%d", &ww, &hh);
+        if (ww == w && hh == h) return i;
+    }
+    if (N_WINDOWS >= MAX_WINDOWS) return -1;
+    i = N_WINDOWS++;
+    snprintf(g_win_key[i], sizeof g_win_key[i], "%dx%d", w, h);
+    k_windows[i] = g_win_key[i];
+    k_window_labels[i] = g_win_label[i];
+    return i;
+}
+
+static int win_cmp(const void *a, const void *b)
+{
+    int aw, ah, bw, bh;
+    sscanf((const char *)a, "%dx%d", &aw, &ah);
+    sscanf((const char *)b, "%dx%d", &bw, &bh);
+    return aw != bw ? aw - bw : ah - bh;
+}
+
+static void build_windows(void)
+{
+    static const int fallback[][2] = { {1280,720}, {1280,960}, {1600,900}, {1920,1080}, {2560,1440} };
+    int dw = GetSystemMetrics(SM_CXSCREEN), dh = GetSystemMetrics(SM_CYSCREEN);
+    DEVMODEA dm;
+    DWORD m;
+    int i, best = -1, best_area = 0;
+
+    N_WINDOWS = 0;
+    memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+    for (m = 0; EnumDisplaySettingsA(NULL, m, &dm); m++) {
+        int w = (int)dm.dmPelsWidth, h = (int)dm.dmPelsHeight;
+        if (w < 640 || h < 480 || w > dw || h > dh || w < h) continue;
+        add_window(w, h);
+    }
+    if (N_WINDOWS < 2)
+        for (i = 0; i < (int)(sizeof fallback / sizeof fallback[0]); i++)
+            if (fallback[i][0] <= dw && fallback[i][1] <= dh) add_window(fallback[i][0], fallback[i][1]);
+    if (dw >= 640 && dh >= 480) add_window(dw, dh);
+    qsort(g_win_key, N_WINDOWS, sizeof g_win_key[0], win_cmp);
+    for (i = 0; i < N_WINDOWS; i++) {
+        int w, h, area;
+        sscanf(g_win_key[i], "%dx%d", &w, &h);
+        snprintf(g_win_label[i], sizeof g_win_label[i], "%d x %d  (%s)%s", w, h, aspect_name(w, h),
+                 (w == dw && h == dh) ? "  - your screen" : "");
+        k_windows[i] = g_win_key[i];
+        k_window_labels[i] = g_win_label[i];
+        /* default window: the largest size that leaves room for the
+         * taskbar and title bar (at most 85% of the screen height) */
+        area = w * h;
+        if (h * 100 <= dh * 85 && area > best_area) { best_area = area; best = i; }
+    }
+    g_win_default = best >= 0 ? best : 0;
+}
 static const int k_scales[] = { 1, 2, 3, 4, 6 };
 static const char *k_scale_names[] = { "1x  (640x480, original)", "2x  (1280x960)",
                                        "3x  (1920x1440)", "4x  (2560x1920)", "6x  (3840x2880)" };
@@ -87,7 +162,7 @@ static char g_ini[MAX_PATH + 16];
 static void defaults(void)
 {
     memset(&S, 0, sizeof S);
-    S.renderer = 0; S.fullscreen = 0; S.window = 1; S.scale = 1; S.aspect = 0;
+    S.renderer = 0; S.fullscreen = 0; S.window = g_win_default; S.scale = 1; S.aspect = 0;
     S.vsync = 1; S.texfilter = 0; S.widescreen = 0; S.progressive = 0; S.sound = 1;
     strcpy(S.data, "game");
     xbox_InputKeyboardBindings(&S.keys);
@@ -127,7 +202,14 @@ static void load(void)
         if (!_stricmp(sec, "display")) {
             if (!_stricmp(k, "renderer")) S.renderer = !_stricmp(v, "cpu");
             else if (!_stricmp(k, "fullscreen")) S.fullscreen = atoi(v) != 0;
-            else if (!_stricmp(k, "window") && (i = find(k_windows, N_WINDOWS, v)) >= 0) S.window = i;
+            else if (!_stricmp(k, "window")) {
+                int w, h;
+                if ((i = find(k_windows, N_WINDOWS, v)) >= 0) S.window = i;
+                else if (sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240 && (i = add_window(w, h)) >= 0) {
+                    snprintf(g_win_label[i], sizeof g_win_label[i], "%d x %d  (%s)  - custom", w, h, aspect_name(w, h));
+                    S.window = i;
+                }
+            }
             else if (!_stricmp(k, "render_scale")) {
                 int n = atoi(v);
                 for (i = 0; i < N_SCALES; i++) if (k_scales[i] == n) S.scale = i;
@@ -419,7 +501,7 @@ static void build_pages(HWND parent, int x0, int y0, int w, int h)
         int y = 16;
         label(p, "Renderer", 16, y, 170); h_renderer = combo(p, 190, y, 330, ID_RENDERER, rend, 2, 0); y += 36;
         label(p, "Display mode", 16, y, 170); h_mode = combo(p, 190, y, 330, ID_MODE, modes, 2, 0); y += 36;
-        label(p, "Window size", 16, y, 170); h_window = combo(p, 190, y, 330, ID_WINDOW, k_windows, N_WINDOWS, 1); y += 36;
+        label(p, "Window size", 16, y, 170); h_window = combo(p, 190, y, 330, ID_WINDOW, k_window_labels, N_WINDOWS, S.window); y += 36;
         label(p, "Render resolution", 16, y, 170); h_scale = combo(p, 190, y, 330, ID_SCALE, k_scale_names, N_SCALES, 1); y += 36;
         label(p, "Aspect ratio", 16, y, 170); h_aspect = combo(p, 190, y, 330, ID_ASPECT, k_aspects, 3, 0); y += 36;
         label(p, "Texture filtering", 16, y, 170); h_filter = combo(p, 190, y, 330, ID_FILTER, k_filters, 4, 0); y += 40;
@@ -630,6 +712,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     GetModuleFileNameA(NULL, g_dir, MAX_PATH);
     if ((slash = strrchr(g_dir, '\\'))) *slash = 0;
     snprintf(g_ini, sizeof g_ini, "%s\\settings.ini", g_dir);
+    build_windows();
     load();
 
     g_font = CreateFontA(-D(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");

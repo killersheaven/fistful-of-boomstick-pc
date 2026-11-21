@@ -189,7 +189,7 @@ static DWORD WINAPI window_thread(LPVOID)
     RegisterClassA(&wc);
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     g_hwnd = CreateWindowExA(0, wc.lpszClassName,
-                             "Evil Dead: A Fistful of Boomstick  -  Killers' Heaven",
+                             "Evil Dead: A Fistful of Boomstick  -  Killers' Heaven Recomp",
                              WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                              r.right - r.left, r.bottom - r.top,
                              NULL, NULL, wc.hInstance, NULL);
@@ -263,7 +263,7 @@ PSIn vs_main(VSIn i) {
     float w = i.pos.w;
     float x = i.pos.x * vp.x - 1.0;
     float y = 1.0 - i.pos.y * vp.y;
-    float z = saturate(i.pos.z * vp.z);
+    float z = i.pos.z * vp.z;
     o.pos = float4(x * w, y * w, z * w, w);
     o.d0 = i.d0; o.d1 = i.d1; o.fog = i.fog.x;
     o.t0 = i.t0; o.t1 = i.t1; o.t2 = i.t2; o.t3 = i.t3;
@@ -287,6 +287,40 @@ SamplerState smp2 : register(s2); SamplerState smp3 : register(s3);
 
 uint u8(uint4 a[2], uint i) { return a[i >> 2][i & 3]; }
 
+/* SPEC: a shader built for one combiner set-up, its registers compiled in
+ * (the loops unroll and every register index is a constant). Without it the
+ * same code reads them from the constant buffer: the slow general shader,
+ * used while a specialised one compiles. */
+#ifdef SPEC
+static const uint k_icw[8] = { SPEC_ICW }, k_ocw[8] = { SPEC_OCW };
+static const uint k_aicw[8] = { SPEC_AICW }, k_aocw[8] = { SPEC_AOCW };
+#define RC_ON      (SPEC_RC != 0)
+#define STAGEPROG  ((uint)SPEC_SP)
+#define CONTROL    ((uint)SPEC_CTL)
+#define FIN0       ((uint)SPEC_F0)
+#define FIN1       ((uint)SPEC_F1)
+#define ATEST      (SPEC_AT != 0)
+#define AFUNC      ((uint)SPEC_AF)
+#define ICW(s)     k_icw[s]
+#define OCW(s)     k_ocw[s]
+#define AICW(s)    k_aicw[s]
+#define AOCW(s)    k_aocw[s]
+#define STAGE_LOOP [unroll]
+#else
+#define RC_ON      ((m1.x & 1) != 0)
+#define STAGEPROG  (m0.w)
+#define CONTROL    (m0.z)
+#define FIN0       (m0.x)
+#define FIN1       (m0.y)
+#define ATEST      (m1.y != 0)
+#define AFUNC      (m1.z)
+#define ICW(s)     u8(icw, s)
+#define OCW(s)     u8(ocw, s)
+#define AICW(s)    u8(aicw, s)
+#define AOCW(s)    u8(aocw, s)
+#define STAGE_LOOP [loop]
+#endif
+
 float4 tsample(uint st, float2 uv) {
     if (texinfo[st].w < 0.5) return float4(1, 1, 1, 1);
     if (texinfo[st].z > 0.5) uv /= texinfo[st].xy;
@@ -298,7 +332,7 @@ float4 tsample(uint st, float2 uv) {
 
 /* What texture stage st contributes, by its SHADER_STAGE_PROGRAM mode. */
 float4 stage_fetch(uint st, float4 c) {
-    uint mode = (m0.w >> (st * 5)) & 31;
+    uint mode = (STAGEPROG >> (st * 5)) & 31;
     float q = c.w != 0.0 ? c.w : 1.0;
     if (mode == 0) return float4(0, 0, 0, 1);
     if (mode == 1 || mode == 2 || mode == 3) return tsample(st, c.xy / q);
@@ -346,7 +380,7 @@ float read_a(float4 R[16], uint b) {
 
 bool alpha_pass(float a) {
     int v = (int)(a * 255.0 + 0.5), r = (int)(m1.w & 0xFF);
-    switch (m1.z) {
+    switch (AFUNC) {
     case 0x200: return false;
     case 0x201: return v <  r;
     case 0x202: return v == r;
@@ -360,7 +394,7 @@ bool alpha_pass(float a) {
 
 float4 ps_main(PSIn i) : SV_Target {
     float4 o;
-    if ((m1.x & 1) == 0) {
+    if (!RC_ON) {
         o = i.d0;
         if (texinfo[0].w > 0.5) {
             float q = i.t0.w != 0.0 ? i.t0.w : 1.0;
@@ -375,10 +409,10 @@ float4 ps_main(PSIn i) : SV_Target {
         R[3] = float4(fogc.rgb, i.fog);
         R[4] = i.d0; R[5] = i.d1;
         R[8] = t[0]; R[9] = t[1]; R[10] = t[2]; R[11] = t[3];
-        R[12].a = (m0.w & 31) != 0 ? t[0].a : 1.0;
-        uint n = min(m0.z & 0xFF, 8u), flags = m0.z >> 8;
-        [loop] for (uint s = 0; s < n; s++) {
-            uint ic = u8(icw, s), oc = u8(ocw, s), aic = u8(aicw, s), aoc = u8(aocw, s);
+        R[12].a = (STAGEPROG & 31) != 0 ? t[0].a : 1.0;
+        uint n = min(CONTROL & 0xFF, 8u), flags = CONTROL >> 8;
+        STAGE_LOOP for (uint s = 0; s < n; s++) {
+            uint ic = ICW(s), oc = OCW(s), aic = AICW(s), aoc = AOCW(s);
             uint fl = oc >> 12, afl = aoc >> 12;
             R[1] = fac0[(flags & 0x010) ? s : 0];
             R[2] = fac1[(flags & 0x100) ? s : 0];
@@ -410,8 +444,8 @@ float4 ps_main(PSIn i) : SV_Target {
             d = (aoc >> 8) & 15; if (d) R[d].a = ams;
             R[0] = float4(0, 0, 0, 0);
         }
-        if (m0.x != 0 || m0.y != 0) {
-            uint f0 = m0.x, f1 = m0.y, ff = f1 & 0xFF;
+        if (FIN0 != 0 || FIN1 != 0) {
+            uint f0 = FIN0, f1 = FIN1, ff = f1 & 0xFF;
             R[1] = fin_c0; R[2] = fin_c1;
             float3 a = (ff & 0x40) ? 1.0 - R[5].rgb : R[5].rgb;
             float3 b = (ff & 0x20) ? 1.0 - R[12].rgb : R[12].rgb;
@@ -427,7 +461,7 @@ float4 ps_main(PSIn i) : SV_Target {
         }
         o = saturate(o);
     }
-    if (m1.y != 0 && !alpha_pass(o.a)) discard;
+    if (ATEST && !alpha_pass(o.a)) discard;
     return o;
 }
 
@@ -461,10 +495,10 @@ struct PSConsts {
     uint32_t m2[4];
 };
 
-static ID3DBlob *compile(const char *entry, const char *target)
+static ID3DBlob *compile_with(const char *entry, const char *target, const D3D_SHADER_MACRO *defs)
 {
     ID3DBlob *code = nullptr, *err = nullptr;
-    HRESULT hr = D3DCompile(k_shader_src, strlen(k_shader_src), "fob_d3d11", nullptr,
+    HRESULT hr = D3DCompile(k_shader_src, strlen(k_shader_src), "fob_d3d11", defs,
                             nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3,
                             0, &code, &err);
     if (FAILED(hr)) {
@@ -475,6 +509,115 @@ static ID3DBlob *compile(const char *entry, const char *target)
     }
     SAFE_RELEASE(err);
     return code;
+}
+static ID3DBlob *compile(const char *entry, const char *target)
+{
+    return compile_with(entry, target, nullptr);
+}
+
+/* ---- timing (reported with the stats line) --------------------------------- */
+static LARGE_INTEGER g_qpf;
+static double g_ms_draw, g_ms_tex, g_ms_present, g_ms_gpu, g_ms_frame;
+static uint32_t g_gpu_samples;
+static LARGE_INTEGER g_frame_t0;
+static double qpc_ms(LARGE_INTEGER a, LARGE_INTEGER b)
+{
+    return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+}
+static inline LARGE_INTEGER qpc_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t; }
+
+/* GPU time per frame: timestamp queries, read back a few frames later. */
+#define GPU_Q 4
+static ID3D11Query *g_q_dis[GPU_Q], *g_q_beg[GPU_Q], *g_q_end[GPU_Q];
+static int g_q_live[GPU_Q], g_q_open = -1;
+static void gpu_timer_begin(void)
+{
+    int i = (int)(g_frame % GPU_Q);
+    if (!g_q_dis[i]) {
+        D3D11_QUERY_DESC d = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+        if (FAILED(g_dev->CreateQuery(&d, &g_q_dis[i]))) return;
+        d.Query = D3D11_QUERY_TIMESTAMP;
+        g_dev->CreateQuery(&d, &g_q_beg[i]);
+        g_dev->CreateQuery(&d, &g_q_end[i]);
+    }
+    if (g_q_live[i]) {               /* collect the frame that used this slot */
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 a, b;
+        if (g_ctx->GetData(g_q_dis[i], &dj, sizeof dj, 0) == S_OK
+            && g_ctx->GetData(g_q_beg[i], &a, sizeof a, 0) == S_OK
+            && g_ctx->GetData(g_q_end[i], &b, sizeof b, 0) == S_OK && !dj.Disjoint && dj.Frequency) {
+            g_ms_gpu += (double)(b - a) * 1000.0 / (double)dj.Frequency;
+            g_gpu_samples++;
+        }
+        g_q_live[i] = 0;
+    }
+    g_ctx->Begin(g_q_dis[i]);
+    g_ctx->End(g_q_beg[i]);
+    g_q_open = i;
+}
+static void gpu_timer_end(void)
+{
+    if (g_q_open < 0) return;
+    g_ctx->End(g_q_end[g_q_open]);
+    g_ctx->End(g_q_dis[g_q_open]);
+    g_q_live[g_q_open] = 1;
+    g_q_open = -1;
+}
+
+/* FOB_DUMP_DIR=<folder>: write the presented picture as a BMP every
+ * FOB_DUMP_EVERY frames (default 60), for looking at what a scene draws. */
+static void dump_frame(ID3D11Texture2D *bb)
+{
+    static const char *dir = (const char *)-1;
+    static int every;
+    static ID3D11Texture2D *stage;
+    static UINT sw, sh;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m;
+    char path[512];
+    FILE *f;
+
+    if (dir == (const char *)-1) {
+        dir = getenv("FOB_DUMP_DIR");
+        every = env_int("FOB_DUMP_EVERY", 60);
+        if (every < 1) every = 1;
+    }
+    if (!dir || !*dir || g_frame % (uint32_t)every) return;
+    bb->GetDesc(&d);
+    if (!stage || sw != d.Width || sh != d.Height) {
+        SAFE_RELEASE(stage);
+        d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.MiscFlags = 0;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &stage))) return;
+        sw = d.Width; sh = d.Height;
+    }
+    g_ctx->CopyResource(stage, bb);
+    if (FAILED(g_ctx->Map(stage, 0, D3D11_MAP_READ, 0, &m))) return;
+    snprintf(path, sizeof path, "%s\\frame_%06u.bmp", dir, g_frame);
+    if ((f = fopen(path, "wb"))) {
+        uint32_t row = sw * 3, pad = (4 - row % 4) % 4, size = (row + pad) * sh;
+        uint8_t hdr[54] = { 'B', 'M' };
+        uint32_t v;
+        v = 54 + size; memcpy(hdr + 2, &v, 4);
+        v = 54; memcpy(hdr + 10, &v, 4);
+        v = 40; memcpy(hdr + 14, &v, 4);
+        memcpy(hdr + 18, &sw, 4); memcpy(hdr + 22, &sh, 4);
+        hdr[26] = 1; hdr[28] = 24;
+        memcpy(hdr + 34, &size, 4);
+        fwrite(hdr, 1, 54, f);
+        std::vector<uint8_t> line(row + pad);
+        for (int y = (int)sh - 1; y >= 0; y--) {
+            const uint8_t *src = (const uint8_t *)m.pData + (size_t)y * m.RowPitch;
+            for (UINT x = 0; x < sw; x++) {      /* R8G8B8A8 -> B, G, R */
+                line[x * 3 + 0] = src[x * 4 + 2];
+                line[x * 3 + 1] = src[x * 4 + 1];
+                line[x * 3 + 2] = src[x * 4 + 0];
+            }
+            fwrite(line.data(), 1, row + pad, f);
+        }
+        fclose(f);
+    }
+    g_ctx->Unmap(stage, 0);
 }
 
 static void make_backbuffer(void)
@@ -584,7 +727,7 @@ static int device_init(void)
         memset(&r, 0, sizeof r);
         r.FillMode = D3D11_FILL_SOLID;
         r.CullMode = D3D11_CULL_NONE;
-        r.DepthClipEnable = FALSE;
+        r.DepthClipEnable = TRUE;
         r.ScissorEnable = TRUE;
         g_dev->CreateRasterizerState(&r, &g_rs_scissor);
     }
@@ -602,7 +745,121 @@ static int device_init(void)
     fprintf(stderr, "[D3D11] renderer up: feature level %x, window %dx%d, render scale %dx\n",
             (unsigned)got, (int)g_client_w, (int)g_client_h, g_cfg.scale);
     g_st_t0 = GetTickCount();
+    QueryPerformanceFrequency(&g_qpf);
+    g_frame_t0 = qpc_now();
     return 1;
+}
+
+/* ---- specialised pixel shaders -----------------------------------------------
+ * The general shader reads the combiner set-up from constants: every register
+ * read is an indexed array access and every stage a loop iteration, which on
+ * a GPU means scratch memory and divergent branches -- fine for a menu, far
+ * too slow for a 3D scene with hundreds of draws. Each distinct set-up gets a
+ * shader of its own with the set-up compiled in, built on a worker thread;
+ * draws use the general shader until theirs is ready. */
+#include <thread>
+#include <condition_variable>
+#include <deque>
+#include <string>
+
+struct SpecKey {
+    uint32_t icw[8], aicw[8], ocw[8], aocw[8];
+    uint32_t f0, f1, ctl, sp, rc, at, af;
+    bool operator==(const SpecKey &o) const { return !memcmp(this, &o, sizeof *this); }
+};
+struct SpecKeyHash {
+    size_t operator()(const SpecKey &k) const {
+        const uint8_t *p = (const uint8_t *)&k;
+        uint64_t h = 0xCBF29CE484222325ull;
+        for (size_t i = 0; i < sizeof k; i++) h = (h ^ p[i]) * 0x100000001B3ull;
+        return (size_t)h;
+    }
+};
+struct SpecEntry { std::atomic<ID3D11PixelShader *> ps{nullptr}; std::atomic<int> state{0}; };
+static std::unordered_map<SpecKey, SpecEntry *, SpecKeyHash> g_spec;
+static std::deque<std::pair<SpecKey, SpecEntry *>> g_spec_queue;
+static std::mutex g_spec_mx;
+static std::condition_variable g_spec_cv;
+static std::atomic<int> g_spec_built{0}, g_spec_hits{0}, g_spec_misses{0};
+static int g_spec_off = -1;
+
+static void spec_worker(void)
+{
+    for (;;) {
+        std::pair<SpecKey, SpecEntry *> job;
+        {
+            std::unique_lock<std::mutex> lk(g_spec_mx);
+            g_spec_cv.wait(lk, [] { return !g_spec_queue.empty(); });
+            job = g_spec_queue.front();
+            g_spec_queue.pop_front();
+        }
+        const SpecKey &k = job.first;
+        char icw[160], ocw[160], aicw[160], aocw[160], sp[16], ctl[16], f0[16], f1[16], rc[4], at[4], af[16];
+        auto list = [](char *o, size_t n, const uint32_t *v) {
+            snprintf(o, n, "%uu,%uu,%uu,%uu,%uu,%uu,%uu,%uu", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+        };
+        list(icw, sizeof icw, k.icw); list(ocw, sizeof ocw, k.ocw);
+        list(aicw, sizeof aicw, k.aicw); list(aocw, sizeof aocw, k.aocw);
+        snprintf(sp, sizeof sp, "%uu", k.sp); snprintf(ctl, sizeof ctl, "%uu", k.ctl);
+        snprintf(f0, sizeof f0, "%uu", k.f0); snprintf(f1, sizeof f1, "%uu", k.f1);
+        snprintf(rc, sizeof rc, "%u", k.rc); snprintf(at, sizeof at, "%u", k.at);
+        snprintf(af, sizeof af, "%uu", k.af);
+        D3D_SHADER_MACRO defs[] = {
+            { "SPEC", "1" }, { "SPEC_ICW", icw }, { "SPEC_OCW", ocw }, { "SPEC_AICW", aicw },
+            { "SPEC_AOCW", aocw }, { "SPEC_SP", sp }, { "SPEC_CTL", ctl }, { "SPEC_F0", f0 },
+            { "SPEC_F1", f1 }, { "SPEC_RC", rc }, { "SPEC_AT", at }, { "SPEC_AF", af },
+            { nullptr, nullptr } };
+        ID3DBlob *b = compile_with("ps_main", "ps_4_0", defs);
+        ID3D11PixelShader *ps = nullptr;
+        if (b) {
+            g_dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
+            b->Release();
+        }
+        job.second->ps.store(ps);
+        job.second->state.store(ps ? 1 : 2);
+        g_spec_built++;
+    }
+}
+
+/* The shader for this draw's set-up: its own if built, else the general one. */
+static ID3D11PixelShader *spec_get(const PSConsts &pc, ID3D11PixelShader *general)
+{
+    SpecKey k;
+    if (g_spec_off < 0) {
+        g_spec_off = env_int("FOB_GENERAL_SHADER", 0);
+        if (!g_spec_off)
+            for (int i = 0; i < 2; i++) std::thread(spec_worker).detach();
+    }
+    if (g_spec_off) return general;
+    memset(&k, 0, sizeof k);
+    k.rc = pc.m1[0] & 1;
+    k.at = pc.m1[1] ? 1 : 0;
+    k.af = k.at ? pc.m1[2] : 0;
+    if (k.rc) {
+        uint32_t n = pc.m0[2] & 0xFF;
+        if (n > 8) n = 8;
+        for (uint32_t i = 0; i < n; i++) {
+            k.icw[i] = pc.icw[i]; k.ocw[i] = pc.ocw[i];
+            k.aicw[i] = pc.aicw[i]; k.aocw[i] = pc.aocw[i];
+        }
+        k.f0 = pc.m0[0]; k.f1 = pc.m0[1]; k.ctl = pc.m0[2]; k.sp = pc.m0[3];
+    }
+    auto it = g_spec.find(k);
+    SpecEntry *e;
+    if (it == g_spec.end()) {
+        e = new SpecEntry;
+        g_spec.emplace(k, e);
+        {
+            std::lock_guard<std::mutex> lk(g_spec_mx);
+            g_spec_queue.emplace_back(k, e);
+        }
+        g_spec_cv.notify_one();
+    } else {
+        e = it->second;
+    }
+    if (e->state.load() == 1) { g_spec_hits++; return e->ps.load(); }
+    g_spec_misses++;
+    return general;
 }
 
 /* ---- render targets ---------------------------------------------------------- */
@@ -721,6 +978,7 @@ struct Tex {
     ID3D11ShaderResourceView *srv = nullptr;
     uint64_t hash = 0;
     uint32_t checked_frame = 0, w = 0, h = 0;
+    int bad_logged = 0;
 };
 static std::unordered_map<uint64_t, Tex> g_texs;
 static std::vector<uint32_t> g_decode;
@@ -740,7 +998,15 @@ static size_t tex_bytes(const Nv2aTexture *t)
     return n > (16u << 20) ? (16u << 20) : n;
 }
 
+static ID3D11ShaderResourceView *tex_get_inner(const Nv2aTexture *t);
 static ID3D11ShaderResourceView *tex_get(const Nv2aTexture *t)
+{
+    LARGE_INTEGER t0 = qpc_now();
+    ID3D11ShaderResourceView *r = tex_get_inner(t);
+    g_ms_tex += qpc_ms(t0, qpc_now());
+    return r;
+}
+static ID3D11ShaderResourceView *tex_get_inner(const Nv2aTexture *t)
 {
     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
     uint64_t key = ((uint64_t)t->offset << 32) ^ ((uint64_t)t->color << 24)
@@ -759,8 +1025,8 @@ static ID3D11ShaderResourceView *tex_get(const Nv2aTexture *t)
             return it->second.srv;
         }
     }
-    if (e.tex && e.checked_frame == g_frame)
-        return e.srv;
+    if (e.checked_frame == g_frame)
+        return e.srv;           /* null if it failed to decode this frame */
     h = hash_bytes(mem + t->offset, tex_bytes(t));
     if (t->palette)
         h ^= hash_bytes(mem + t->palette, 1024) * 31;
@@ -769,8 +1035,14 @@ static ID3D11ShaderResourceView *tex_get(const Nv2aTexture *t)
         return e.srv;
     /* (Re)decode. */
     g_decode.resize((size_t)t->width * t->height);
-    if (!nv2a_backend_decode_texture(t, g_decode.data()))
-        return nullptr;
+    if (!nv2a_backend_decode_texture(t, g_decode.data())) {
+        if (!e.bad_logged) {
+            fprintf(stderr, "[D3D11] texture format 0x%02X %ux%u at 0x%08X cannot be decoded\n",
+                    t->color, t->width, t->height, t->offset);
+            e.bad_logged = 1;
+        }
+        return e.srv;           /* last good copy, if any */
+    }
     if (!e.tex || e.w != t->width || e.h != t->height) {
         D3D11_TEXTURE2D_DESC td;
         D3D11_SHADER_RESOURCE_VIEW_DESC sv;
@@ -1016,7 +1288,7 @@ static void be_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
     }
 }
 
-static void be_draw_ex(const Nv2aSurface *s, const Nv2aBatchEx *b)
+static void be_draw_ex_inner(const Nv2aSurface *s, const Nv2aBatchEx *b)
 {
     Surf *sf;
     Depth *dp = nullptr;
@@ -1042,7 +1314,7 @@ static void be_draw_ex(const Nv2aSurface *s, const Nv2aBatchEx *b)
         GVert *out = (GVert *)m.pData + g_vb_pos;
         for (i = 0; i < n; i += 3) {
             const Nv2aVertexEx *v = &b->vertices[i];
-            if (g_cfg.cull && r->cull_enable) {
+            if (g_cfg.cull && r->cull_enable && v[0].pos[3] > 0 && v[1].pos[3] > 0 && v[2].pos[3] > 0) {
                 float area = (v[1].pos[0] - v[0].pos[0]) * (v[2].pos[1] - v[0].pos[1])
                            - (v[1].pos[1] - v[0].pos[1]) * (v[2].pos[0] - v[0].pos[0]);
                 /* y down: area > 0 is clockwise on screen. */
@@ -1055,7 +1327,7 @@ static void be_draw_ex(const Nv2aSurface *s, const Nv2aBatchEx *b)
             for (int k = 0; k < 3; k++) {
                 GVert *g = &out[written + k];
                 memcpy(g->pos, v[k].pos, 16);
-                if (!(g->pos[3] > 0.0f) || isinf(g->pos[3])) g->pos[3] = 1.0f;
+                if (g->pos[3] == 0.0f || isinf(g->pos[3]) || g->pos[3] != g->pos[3]) g->pos[3] = 1.0f;
                 memcpy(g->d0, v[k].d0, 16);
                 memcpy(g->d1, v[k].d1, 16);
                 g->fog[0] = v[k].fog; g->fog[1] = g->fog[2] = g->fog[3] = 0.0f;
@@ -1110,7 +1382,9 @@ static void be_draw_ex(const Nv2aSurface *s, const Nv2aBatchEx *b)
                 smp[st] = sampler_get(t);
                 pc.texinfo[st][0] = (float)t->width;
                 pc.texinfo[st][1] = (float)t->height;
-                pc.texinfo[st][2] = (t->pitch || (b->flags & NV2A_BATCH_TEXELS)) ? 1.0f : 0.0f;
+                /* Linear (pitch) textures take texel coordinates; swizzled
+                 * and DXT ones take normalised coordinates, screen-space or not. */
+                pc.texinfo[st][2] = t->pitch ? 1.0f : 0.0f;
                 pc.texinfo[st][3] = 1.0f;
             }
         }
@@ -1140,12 +1414,54 @@ static void be_draw_ex(const Nv2aSurface *s, const Nv2aBatchEx *b)
     g_ctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &off);
     g_ctx->VSSetShader(g_vs, nullptr, 0);
     g_ctx->VSSetConstantBuffers(0, 1, &g_cb_vs);
-    g_ctx->PSSetShader(g_ps, nullptr, 0);
+    {   /* FOB_DRAW_LOG=1: list the draws of every dumped frame */
+        static int lg = -1, every = 60;
+        if (lg < 0) { lg = env_int("FOB_DRAW_LOG", 0); every = env_int("FOB_DUMP_EVERY", 60); if (every < 1) every = 1; }
+        if (lg && (g_frame % (uint32_t)every) == 0) {
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f, w0 = 1e9f, w1 = -1e9f;
+            for (i = 0; i < b->count; i++) {
+                const Nv2aVertexEx *v = &b->vertices[i];
+                x0 = fminf(x0, v->pos[0]); x1 = fmaxf(x1, v->pos[0]);
+                y0 = fminf(y0, v->pos[1]); y1 = fmaxf(y1, v->pos[1]);
+                w0 = fminf(w0, v->pos[3]); w1 = fmaxf(w1, v->pos[3]);
+                u0 = fminf(u0, v->tex[0][0]); u1 = fmaxf(u1, v->tex[0][0]);
+                v0 = fminf(v0, v->tex[0][1]); v1 = fmaxf(v1, v->tex[0][1]);
+            }
+            float c0 = 1e9f, c1 = -1e9f, a0 = 1e9f, a1 = -1e9f, fg0 = 1e9f, fg1 = -1e9f;
+            for (i = 0; i < b->count; i++) {
+                const Nv2aVertexEx *v = &b->vertices[i];
+                float l = (v->d0[0] + v->d0[1] + v->d0[2]) / 3.0f;
+                c0 = fminf(c0, l); c1 = fmaxf(c1, l); a0 = fminf(a0, v->d0[3]); a1 = fmaxf(a1, v->d0[3]);
+                fg0 = fminf(fg0, v->fog); fg1 = fmaxf(fg1, v->fog);
+            }
+            fprintf(stderr, "[DRAW] d0 %.2f..%.2f a %.2f..%.2f fog %.2f..%.2f fin %08X %08X fogc %.2f %.2f %.2f blend %u %X %X\n",
+                    c0, c1, a0, a1, fg0, fg1, pc.m0[0], pc.m0[1], pc.fogc[0], pc.fogc[1], pc.fogc[2],
+                    r->blend_enable, r->blend_src, r->blend_dst);
+            fprintf(stderr, "[DRAW] f%u surf %08X %ux%u aa%ux%u | %u v x %.0f..%.0f y %.0f..%.0f w %.2f..%.2f | t0 %.2f..%.2f, %.2f..%.2f | fl %X rc %u sp %08X",
+                    g_frame, s->color_va, sf->w, sf->h, s->aa_sx, s->aa_sy, b->count, x0, x1, y0, y1, w0, w1, u0, u1, v0, v1,
+                    b->flags, pc.m1[0], pc.m0[3]);
+            for (st = 0; st < 4; st++)
+                if (b->tex_valid & (1u << st))
+                    fprintf(stderr, " | T%u %08X fmt %02X %ux%u p%u%s", st, b->tex[st].offset, b->tex[st].color,
+                            b->tex[st].width, b->tex[st].height, b->tex[st].pitch,
+                            g_surfs.count(b->tex[st].offset) ? " RT" : "");
+            fprintf(stderr, "\n");
+        }
+    }
+    g_ctx->PSSetShader(spec_get(pc, g_ps), nullptr, 0);
     g_ctx->PSSetConstantBuffers(0, 1, &g_cb_ps);
     g_ctx->Draw(written, g_vb_pos);
     g_vb_pos += written;
     g_st.draws++;
     g_st.tris += written / 3;
+}
+
+static void be_draw_ex(const Nv2aSurface *s, const Nv2aBatchEx *b)
+{
+    LARGE_INTEGER t0 = qpc_now();
+    if (g_q_open < 0 && g_dev) gpu_timer_begin();
+    be_draw_ex_inner(s, b);
+    g_ms_draw += qpc_ms(t0, qpc_now());
 }
 
 /* The flip shows this surface. A surface nothing drew on the GPU (written by
@@ -1157,6 +1473,9 @@ static uint32_t g_cpu_fb_w, g_cpu_fb_h;
 
 static void be_present(uint32_t va, uint32_t pitch, uint32_t aa_sy)
 {
+    if (getenv("FOB_DRAW_LOG") && (g_frame % (uint32_t)env_int("FOB_DUMP_EVERY", 60)) == 0)
+        fprintf(stderr, "[DRAW] f%u present %08X pitch %u aa %u%s\n", g_frame, va, pitch, aa_sy,
+                g_surfs.count(va) ? "" : " (not a GPU surface)");
     g_present_va = va; g_present_pitch = pitch; g_present_aa = aa_sy ? aa_sy : 1;
 }
 
@@ -1214,7 +1533,8 @@ static void be_flip(void)
     if (srv) {
         float sw = (float)g_bb_w, sh = (float)g_bb_h, vw, vh;
         D3D11_MAPPED_SUBRESOURCE m;
-        aspect = g_cfg.aspect == 1 ? 16.0f / 9.0f : (float)lw / (float)lh;
+        (void)lw; (void)lh;
+        aspect = g_cfg.aspect == 1 ? 16.0f / 9.0f : 4.0f / 3.0f;   /* the console's picture */
         if (g_cfg.aspect == 2) { vw = sw; vh = sh; }
         else if (sw / sh > aspect) { vh = sh; vw = sh * aspect; }
         else { vw = sw; vh = sw / aspect; }
@@ -1242,7 +1562,22 @@ static void be_flip(void)
             g_ctx->PSSetShaderResources(0, 1, &null1);
         }
     }
-    g_swap->Present(g_cfg.vsync ? 1 : 0, 0);
+    gpu_timer_end();
+    {
+        ID3D11Texture2D *bb = nullptr;
+        if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&bb))) {
+            dump_frame(bb);
+            bb->Release();
+        }
+    }
+    {
+        LARGE_INTEGER t0 = qpc_now(), t1;
+        g_swap->Present(g_cfg.vsync ? 1 : 0, 0);
+        t1 = qpc_now();
+        g_ms_present += qpc_ms(t0, t1);
+        g_ms_frame += qpc_ms(g_frame_t0, t1);
+        g_frame_t0 = t1;
+    }
     g_frame++;
 
     {
@@ -1257,6 +1592,14 @@ static void be_flip(void)
                     (double)(g_frame - frames0) / secs, g_st.draws / f, g_st.tris / f,
                     g_st.uploads / f, g_st.clears / f, g_st.rt_samples / f,
                     g_texs.size(), g_surfs.size());
+            fprintf(stderr, "[D3D11] ms per frame: total %.2f | draw calls %.2f (textures %.2f) | present %.2f | GPU %.2f\n",
+                    g_ms_frame / f, g_ms_draw / f, g_ms_tex / f, g_ms_present / f,
+                    g_gpu_samples ? g_ms_gpu / g_gpu_samples : -1.0);
+            fprintf(stderr, "[D3D11] shaders: %d built, %zu set-ups; draws on own shader %d, on general %d\n",
+                    g_spec_built.load(), g_spec.size(), g_spec_hits.load(), g_spec_misses.load());
+            g_spec_hits = 0; g_spec_misses = 0;
+            g_ms_frame = g_ms_draw = g_ms_tex = g_ms_present = g_ms_gpu = 0;
+            g_gpu_samples = 0;
             fflush(stderr);
             memset(&g_st, 0, sizeof g_st);
             frames0 = g_frame;

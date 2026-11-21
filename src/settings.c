@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "version.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -123,7 +124,7 @@ static FILE *open_settings(void)
 
 void fob_load_settings(void)
 {
-    fprintf(stderr, "Evil Dead: A Fistful of Boomstick - native PC port 0.2.0\n"
+    fprintf(stderr, "Evil Dead: A Fistful of Boomstick - native PC port " FOB_VERSION_STR "\n"
                     "Unofficial PC recompilation (c) 2026 Killers' Heaven\n");
     FILE *f = open_settings();
     char line[1024], sec[64] = "";
