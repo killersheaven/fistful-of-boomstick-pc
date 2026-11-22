@@ -93,6 +93,45 @@ index bd36f2a..82abdbe 100644
                  left = 0.0f;
                  right = 0.0f;
                  for (int b = 0; b < NUM_MIXBINS; ++b) {
+diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
+index c366f49..fb0f1de 100644
+--- a/src/apu/apu_vp.c
++++ b/src/apu/apu_vp.c
+@@ -1280,6 +1280,34 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
+                         linear_addr += 4;
+                     }
+                 }
++                /* RECOMP_APU_ADPCM_TRACE=1: the first blocks a voice reads,
++                 * raw, with where they came from. */
++                {
++                    static int tr = -1, shown; static uint32_t last_v = ~0u;
++                    if (tr < 0) tr = apu_env_on("RECOMP_APU_ADPCM_TRACE");
++                    if (tr && shown < 40 && block_index == 0 && last_v != v) {
++                        last_v = v;
++                        uint32_t la = (stream ? 0 : ba);
++                        hwaddr pa = stream ? segment_offset
++                                           : get_data_ptr(d->regs[NV_PAPU_VPSGEADDR], 0xFFFFFFFF, la);
++                        const uint8_t *bb = (const uint8_t *)adpcm_block;
++                        shown++;
++                        fprintf(stderr, "[APU-ADPCM] v=%u stream=%d ch=%u ba=%08X phys=%08X (%s) bs=%u:",
++                                v, (int)stream, channels, ba, (uint32_t)pa,
++                                mcpx_apu_phys_class(pa), (unsigned)block_size);
++                        for (int q = 0; q < 24; q++) fprintf(stderr, " %02X", bb[q]);
++                        {   /* the same physical number read as low RAM and as the window */
++                            extern uint8_t *g_apu_ram_ptr;
++                            uint32_t pa32 = (uint32_t)pa & 0x0FFFFFFF;
++                            const uint8_t *ram = g_apu_ram_ptr + pa32, *win = g_apu_ram_ptr + 0x80000000u + pa32;
++                            fprintf(stderr, " | ram:");
++                            for (int q = 0; q < 12; q++) fprintf(stderr, " %02X", ram[q]);
++                            fprintf(stderr, " | win:");
++                            for (int q = 0; q < 12; q++) fprintf(stderr, " %02X", win[q]);
++                        }
++                        fprintf(stderr, "\n");
++                    }
++                }
+                 adpcm_decode_block(adpcm_decoded, (uint8_t *)adpcm_block,
+                                    block_size, channels);
+                 adpcm_block_index = block_index;
 diff --git a/src/input/keyboard.c b/src/input/keyboard.c
 index 99ffa12..bd497c1 100644
 --- a/src/input/keyboard.c
