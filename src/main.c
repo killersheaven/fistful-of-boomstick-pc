@@ -383,6 +383,10 @@ static void fob_default_env(void)
         if (!getenv("RECOMP_HEADLESS") && !(r && !strcmp(r, "cpu"))) {
             extern void fob_d3d11_register(void);
             fob_d3d11_register();
+            {
+                extern void fob_d3d11_splash(void);
+                fob_d3d11_splash();
+            }
             return;
         }
     }

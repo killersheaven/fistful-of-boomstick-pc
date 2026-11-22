@@ -130,6 +130,8 @@ static void apply_fullscreen(HWND h, int on)
     g_is_fullscreen = on;
 }
 
+static volatile LONG g_splash_skip;
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -152,6 +154,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         /* fall through: Alt-held keys still drive the pad */
     case WM_KEYDOWN:
+        g_splash_skip = 1;
         if (w == VK_F11) { apply_fullscreen(h, !g_is_fullscreen); return 0; }
         {
             int side = xbox_InputWin32SideVk((int)w, (uint32_t)l);
@@ -268,6 +271,7 @@ PSIn vs_main(VSIn i) {
     float x = i.pos.x * vp.x - 1.0;
     float y = 1.0 - i.pos.y * vp.y;
     float z = i.pos.z * vp.z;
+    if (vp.w > 0.5) z = saturate(z);      /* FOB_DEPTH_CLIP=0: clamp instead of clip */
     o.pos = float4(x * w, y * w, z * w, w);
     o.d0 = i.d0; o.d1 = i.d1; o.fog = i.fog.x;
     o.t0 = i.t0; o.t1 = i.t1; o.t2 = i.t2; o.t3 = i.t3;
@@ -732,7 +736,7 @@ static int device_init(void)
         memset(&r, 0, sizeof r);
         r.FillMode = D3D11_FILL_SOLID;
         r.CullMode = D3D11_CULL_NONE;
-        r.DepthClipEnable = TRUE;
+        r.DepthClipEnable = env_int("FOB_DEPTH_CLIP", 1) ? TRUE : FALSE;
         r.ScissorEnable = TRUE;
         g_dev->CreateRasterizerState(&r, &g_rs_scissor);
     }
@@ -1048,6 +1052,35 @@ static ID3D11ShaderResourceView *tex_get_inner(const Nv2aTexture *t)
         }
         return e.srv;           /* last good copy, if any */
     }
+    {   /* FOB_TEX_DUMP=<dir>: each upload as a BMP, colour left, alpha right. */
+        static const char *td = (const char *)-1;
+        if (td == (const char *)-1) td = getenv("FOB_TEX_DUMP");
+        if (td && *td && t->width <= 1024 && t->height <= 1024) {
+            char path[512];
+            FILE *f;
+            CreateDirectoryA(td, NULL);
+            snprintf(path, sizeof path, "%s\\t_%08X_f%02X_%ux%u.bmp", td, t->offset, t->color, t->width, t->height);
+            if ((f = fopen(path, "wb"))) {
+                uint32_t W = t->width * 2, H = t->height, row = W * 3, pad = (4 - row % 4) % 4, size = (row + pad) * H, v;
+                uint8_t hdr[54] = { 'B', 'M' };
+                v = 54 + size; memcpy(hdr + 2, &v, 4); v = 54; memcpy(hdr + 10, &v, 4);
+                v = 40; memcpy(hdr + 14, &v, 4); memcpy(hdr + 18, &W, 4); memcpy(hdr + 22, &H, 4);
+                hdr[26] = 1; hdr[28] = 24; memcpy(hdr + 34, &size, 4);
+                fwrite(hdr, 1, 54, f);
+                std::vector<uint8_t> line(row + pad);
+                for (int y = (int)H - 1; y >= 0; y--) {
+                    const uint8_t *src = (const uint8_t *)g_decode.data() + (size_t)y * t->width * 4;
+                    for (uint32_t x = 0; x < t->width; x++) {      /* BGRA */
+                        memcpy(&line[x * 3], src + x * 4, 3);
+                        line[(t->width + x) * 3 + 0] = line[(t->width + x) * 3 + 1] =
+                            line[(t->width + x) * 3 + 2] = src[x * 4 + 3];
+                    }
+                    fwrite(line.data(), 1, row + pad, f);
+                }
+                fclose(f);
+            }
+        }
+    }
     if (!e.tex || e.w != t->width || e.h != t->height) {
         D3D11_TEXTURE2D_DESC td;
         D3D11_SHADER_RESOURCE_VIEW_DESC sv;
@@ -1182,6 +1215,7 @@ static ID3D11DepthStencilState *dss_get(const Nv2aRenderState *r, int has_depth)
     D3D11_DEPTH_STENCIL_DESC d;
     memset(&d, 0, sizeof d);
     d.DepthEnable = (has_depth && (r->depth_test_enable || r->depth_write)) ? TRUE : FALSE;
+    { static int nd = -1; if (nd < 0) nd = env_int("FOB_NO_DEPTH", 0); if (nd) d.DepthEnable = FALSE; }
     d.DepthFunc = r->depth_test_enable ? map_cmp(r->depth_func) : D3D11_COMPARISON_ALWAYS;
     d.DepthWriteMask = r->depth_write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
     d.StencilEnable = (has_depth && r->stencil_enable) ? TRUE : FALSE;
@@ -1348,7 +1382,8 @@ static void be_draw_ex_inner(const Nv2aSurface *s, const Nv2aBatchEx *b)
     if (SUCCEEDED(g_ctx->Map(g_cb_vs, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         float *c = (float *)m.pData;
         c[0] = 2.0f / (float)sf->w; c[1] = 2.0f / (float)sf->h;
-        c[2] = 1.0f / (float)(b->zmax ? b->zmax : 0xFFFFFF); c[3] = 0;
+        c[2] = 1.0f / (float)(b->zmax ? b->zmax : 0xFFFFFF);
+        { static int dc = -1; if (dc < 0) dc = env_int("FOB_DEPTH_CLIP", 1); c[3] = dc ? 0.0f : 1.0f; }
         g_ctx->Unmap(g_cb_vs, 0);
     }
 
@@ -1620,6 +1655,100 @@ static const Nv2aBackend k_backend = {
     be_draw_ex,
     be_present,
 };
+
+/* The Killers' Heaven splash, shown once before the game starts: about
+ * three seconds with a fade in and out, skipped by any key. The picture is
+ * resource 102, made by tools/make_splash.py (<u32 w><u32 h> RGBA). */
+extern "C" void fob_d3d11_splash(void)
+{
+    HRSRC rs;
+    HGLOBAL rh;
+    const uint32_t *hdr;
+    ID3D11Texture2D *tex = nullptr;
+    ID3D11ShaderResourceView *srv = nullptr;
+    ID3D11BlendState *fade = nullptr;
+    D3D11_TEXTURE2D_DESC td;
+    D3D11_SUBRESOURCE_DATA sd;
+    D3D11_BLEND_DESC bd;
+    LARGE_INTEGER t0;
+    const double fade_in = 400, hold = 2200, fade_out = 400;
+
+    if (env_int("FOB_NO_SPLASH", 0) || !device_init()) return;
+    rs = FindResourceA(NULL, MAKEINTRESOURCEA(102), (LPCSTR)RT_RCDATA);
+    if (!rs || !(rh = LoadResource(NULL, rs)) || !(hdr = (const uint32_t *)LockResource(rh)))
+        return;
+    memset(&td, 0, sizeof td);
+    td.Width = hdr[0]; td.Height = hdr[1]; td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    sd.pSysMem = hdr + 2; sd.SysMemPitch = hdr[0] * 4; sd.SysMemSlicePitch = 0;
+    if (FAILED(g_dev->CreateTexture2D(&td, &sd, &tex))) return;
+    g_dev->CreateShaderResourceView(tex, nullptr, &srv);
+    memset(&bd, 0, sizeof bd);
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_BLEND_FACTOR;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_BLEND_FACTOR;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    g_dev->CreateBlendState(&bd, &fade);
+
+    g_splash_skip = 0;
+    t0 = qpc_now();
+    for (;;) {
+        double ms = qpc_ms(t0, qpc_now()), a;
+        const float black[4] = { 0, 0, 0, 1 };
+        float bf[4], sw, sh, vw, vh, aspect = (float)td.Width / (float)td.Height;
+        D3D11_VIEWPORT vp;
+        D3D11_MAPPED_SUBRESOURCE m;
+
+        if (g_splash_skip || ms >= fade_in + hold + fade_out) break;
+        a = ms < fade_in ? ms / fade_in : ms > fade_in + hold ? 1.0 - (ms - fade_in - hold) / fade_out : 1.0;
+        if (g_resize_pending.exchange(0)) {
+            g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+            SAFE_RELEASE(g_bb_rtv);
+            g_swap->ResizeBuffers(0, (UINT)g_client_w, (UINT)g_client_h, DXGI_FORMAT_UNKNOWN, 0);
+            make_backbuffer();
+        }
+        g_ctx->OMSetRenderTargets(1, &g_bb_rtv, nullptr);
+        {   /* white bars at the logo's own colour, faded like the picture */
+            float wv = (float)a;
+            const float bar[4] = { wv, wv, wv, 1 };
+            g_ctx->ClearRenderTargetView(g_bb_rtv, a > 0 ? bar : black);
+        }
+        sw = (float)g_bb_w; sh = (float)g_bb_h;
+        if (sw / sh > aspect) { vh = sh; vw = sh * aspect; } else { vw = sw; vh = sw / aspect; }
+        vp.TopLeftX = (sw - vw) * 0.5f; vp.TopLeftY = (sh - vh) * 0.5f;
+        vp.Width = vw; vp.Height = vh; vp.MinDepth = 0; vp.MaxDepth = 1;
+        g_ctx->RSSetViewports(1, &vp);
+        g_ctx->RSSetState(nullptr);
+        bf[0] = bf[1] = bf[2] = bf[3] = (float)a;
+        g_ctx->OMSetBlendState(fade, bf, 0xFFFFFFFFu);
+        g_ctx->OMSetDepthStencilState(nullptr, 0);
+        if (SUCCEEDED(g_ctx->Map(g_cb_vs, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+            float *c = (float *)m.pData;
+            c[0] = 1; c[1] = 1; c[2] = c[3] = 0;
+            g_ctx->Unmap(g_cb_vs, 0);
+        }
+        g_ctx->IASetInputLayout(nullptr);
+        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        g_ctx->VSSetShader(g_blit_vs, nullptr, 0);
+        g_ctx->VSSetConstantBuffers(0, 1, &g_cb_vs);
+        g_ctx->PSSetShader(g_blit_ps, nullptr, 0);
+        g_ctx->PSSetShaderResources(0, 1, &srv);
+        g_ctx->PSSetSamplers(0, 1, &g_blit_sampler);
+        g_ctx->Draw(3, 0);
+        g_swap->Present(1, 0);
+    }
+    {
+        ID3D11ShaderResourceView *null1 = nullptr;
+        g_ctx->PSSetShaderResources(0, 1, &null1);
+        g_ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+    }
+    SAFE_RELEASE(fade); SAFE_RELEASE(srv); SAFE_RELEASE(tex);
+}
 
 extern "C" void fob_d3d11_register(void)
 {
