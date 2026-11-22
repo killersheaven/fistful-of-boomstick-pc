@@ -138,3 +138,7 @@ endif()
 #     ENABLE_ICALL_TRACE=1
 #     VERBOSE_KERNEL_LOG=1
 # )
+
+if(WIN32)
+  set_source_files_properties(src/game.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/splash.rgba)
+endif()
