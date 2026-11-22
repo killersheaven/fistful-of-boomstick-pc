@@ -318,6 +318,50 @@ static void install_fault_handler(void)
 
 /* ── WinMain ───────────────────────────────────────────────── */
 
+/* ── One movie on its own (the launcher's Extras > Movies) ──────────────────
+ * FOB_PLAY_MOVIE=<name> (intro, mid, outro, attract, THQ, VIS) starts the game
+ * as usual, skipping the splash, but when it opens its first logo movie
+ * (XMV\30FPS4X3\THQ.XMV) it is handed the chosen one instead, and the game
+ * closes when it moves on to the second logo (VIS.XMV), so even VIS plays once.
+ * The movie is decoded and played by the game's own XMV player, exactly as on
+ * the console. */
+typedef const char *(*fob_path_hook_fn)(const char *xbox_path, char *buf, size_t n);
+extern void xbox_set_path_hook(fob_path_hook_fn hook);
+static char g_movie[32];
+
+static const char *fob_movie_hook(const char *path, char *buf, size_t n)
+{
+    const char *base = strrchr(path, '\\');
+    base = base ? base + 1 : path;
+    if (!_stricmp(base, "THQ.XMV") && _stricmp(g_movie, "THQ")) {
+        snprintf(buf, n, "%.*s%s.XMV", (int)(base - path), path, g_movie);
+        return buf;
+    }
+    if (!_stricmp(base, "VIS.XMV")) {
+        fprintf(stderr, "[movie] %s finished\n", g_movie);
+        fflush(stderr);
+        _Exit(0);                  /* the chosen movie is over: nothing else to do */
+    }
+    return path;
+}
+
+static void fob_movie_mode(void)
+{
+    const char *m = getenv("FOB_PLAY_MOVIE");
+    size_t i;
+    if (!m || !*m || strlen(m) >= sizeof g_movie) return;
+    for (i = 0; m[i]; i++)        /* a plain file name only */
+        if (!((m[i] >= 'A' && m[i] <= 'Z') || (m[i] >= 'a' && m[i] <= 'z') || (m[i] >= '0' && m[i] <= '9') || m[i] == '_')) return;
+    snprintf(g_movie, sizeof g_movie, "%s", m);
+#ifdef _WIN32
+    _putenv_s("FOB_NO_SPLASH", "1");
+#else
+    setenv("FOB_NO_SPLASH", "1", 1);
+#endif
+    xbox_set_path_hook(fob_movie_hook);
+    fprintf(stderr, "[movie] playing %s through the game's own player\n", g_movie);
+}
+
 /* Settings this title needs, applied unless the environment already sets
  * them (so every one can still be overridden for debugging):
  *   RECOMP_AC97_READY   sound chip present; DirectSound initialises (the game
@@ -570,6 +614,7 @@ int main(int argc, char **argv)
     extern void fob_load_settings(void);
     extern const char *fob_settings_data_dir(void);
     fob_load_settings();
+    fob_movie_mode();
     if (argc <= 1 && fob_settings_data_dir()) {
         g_game_dir = fob_settings_data_dir();
         snprintf(xbe, sizeof xbe, "%s/default.xbe", g_game_dir);

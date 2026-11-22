@@ -96,6 +96,7 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
 - **`apu/apu_vp.c`:** `RECOMP_APU_ADPCM_TRACE`, which prints the first ADPCM block of each voice with the RAM and window copies side by side.
 - **`input/keyboard.c` and `xinput_device.c`:** `RECOMP_KEYS_<control>` and `RECOMP_PAD_*` remapping from the launcher.
 - **`video/fb_present.c`:** `RECOMP_WINDOW_TITLE`, used by the CPU renderer's window.
+- **`kernel/kernel_path.c` and `kernel.h`:** `xbox_set_path_hook`, which lets the title rewrite a guest path before it is translated. `src/main.c` uses it for `FOB_PLAY_MOVIE` (the launcher's Extras > Movies).
 
 ---
 
@@ -169,7 +170,7 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
 13. **The game asks for movies the disc doesn't have.**
     - `Default.xbe` builds movie paths from `D:\XMV\30FPS4X3%s`, `30FPS16X9`, `25FPS4X3` and `25FPS16X9` (0x157E90 and on): NTSC and PAL, 4:3 and widescreen. The USA/Europe disc has only `XMV\30FPS4x3`: `THQ`, `VIS`, `attract`, `intro`, `mid` and `outro` (.xmv, 224 MB).
     - So the 16:9 and 25 fps movie sets were planned, or cut for space. This may be part of why widescreen mode crashes (8): it probably asks for 16:9 assets that aren't there.
-    - The movies are played by the XDK's XMV decoder, which is statically linked in the XBE (the `XMV` section), so the port plays them through the game's own code.
+    - The movies are played by the XDK's XMV decoder, which is statically linked in the XBE (the `XMV` section), so the port plays them through the game's own code. The launcher's **Extras > Movies** starts the game with `FOB_PLAY_MOVIE=<name>`: the first logo (`THQ.XMV`) is swapped for the chosen movie, and the game closes when it opens `VIS.XMV` (`src/main.c`, `fob_movie_hook`).
     - The XBE also names `\Device\Harddisk0\Partition1\devkit\xbmovie.dat`, a devkit-only movie cache.
 14. **Character models: `ANM/*.XBD`** (`ASH`, `Male`, `Dog`, `BOSS1`, `BOSS2`, `Boss3`, `EldBoss`), also `XMF1` containers. Each starts with an `IXMF` chunk (4x4 identity matrices) followed by `OXMF` object chunks. The game's own error strings call them "XBD character" and "XBD scene" files. `ANM/CharProp.dat`, `CharAnim.Map` and `Costumes.cos` sit next to them. The format isn't decoded yet.
 

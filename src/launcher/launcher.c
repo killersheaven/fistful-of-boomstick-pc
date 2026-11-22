@@ -674,9 +674,40 @@ static int gal_frame(const khl_input *in)
     return 0;
 }
 
+/* ---- Extras: the movies ------------------------------------------------------
+ * The six movies on the disc (XMV\\30FPS4x3), played by the game itself:
+ * fistful_of_boomstick.exe with FOB_PLAY_MOVIE set plays one and closes. */
+static const struct { const char *file, *title; } k_movies[] = {
+    { "intro", "Intro" }, { "mid", "Mid-game" }, { "outro", "Ending" },
+    { "attract", "Attract (title screen demo)" }, { "THQ", "THQ logo" }, { "VIS", "VIS Entertainment logo" },
+};
+enum { N_MOVIES = (int)(sizeof k_movies / sizeof k_movies[0]) };
+static int g_movie_idx[N_MOVIES], g_nmovies;
+static int start_game(const char *movie);
+static int movie_count(void)
+{
+    int i;
+    g_nmovies = 0;
+    for (i = 0; i < N_MOVIES; i++) {
+        char rel[64], p[PATH_LEN * 2 + 64];
+        FILE *f;
+        snprintf(rel, sizeof rel, "XMV" SEP "30FPS4x3" SEP "%s.xmv", k_movies[i].file);
+        data_path(rel, p, sizeof p);
+        if ((f = fopen(p, "rb"))) { fclose(f); g_movie_idx[g_nmovies++] = i; }
+    }
+    return g_nmovies;
+}
+static void movie_item(int i, char *out, size_t n) { snprintf(out, n, "%s", k_movies[g_movie_idx[i]].title); }
+static void movie_run(int i)
+{
+    if (start_game(k_movies[g_movie_idx[i]].file)) khl_message(KHL_WORKS, "Movie over.");
+}
+
 static const khl_extra extras[] = {
     { "Art gallery", "The concept art and team pages from the game's Gallery,\nread from your disc (all of it, unlocked or not).", KHL_WORKS, NULL, NULL,
       gal_count, NULL, NULL, NULL, 0, NULL, NULL, gal_enter, gal_frame },
+    { "Movies", "The game's movies, played by the game itself from your disc.\nThe launcher comes back when a movie ends.", KHL_WORKS, NULL, NULL,
+      movie_count, movie_item, NULL, movie_run, 0, "Played from your disc", "Enter / A: play     Esc / B: back", NULL, NULL },
     { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text,
       NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL },
 };
@@ -705,7 +736,9 @@ static int data_ok(void)
     return 1;
 }
 
-static int play(void)
+/* Starts the game. movie: NULL for a normal start, or a movie name to play on
+ * its own (FOB_PLAY_MOVIE, see src/main.c); then the launcher hides and waits. */
+static int start_game(const char *movie)
 {
     if (!data_ok()) {
         khl_message(KHL_NOT_YET, "No default.xbe in the game data folder (Options, Game).");
@@ -718,6 +751,7 @@ static int play(void)
         PROCESS_INFORMATION pi;
         SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
         HANDLE hlog;
+        BOOL ok;
         snprintf(exe, sizeof exe, "%s\\" GAME_EXE, g_dir);
         snprintf(log, sizeof log, "%s\\log.txt", g_dir);
         hlog = CreateFileA(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -726,19 +760,30 @@ static int play(void)
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
         si.hStdOutput = hlog; si.hStdError = hlog;
-        if (!CreateProcessA(exe, NULL, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi)) {
+        _putenv_s("FOB_PLAY_MOVIE", movie ? movie : "");      /* the child inherits it */
+        ok = CreateProcessA(exe, NULL, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi);
+        _putenv_s("FOB_PLAY_MOVIE", "");
+        if (!ok) {
             if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
             khl_message(KHL_NOT_YET, "Could not start " GAME_EXE " (it goes next to Launcher.exe).");
             return 0;
+        }
+        if (movie) {          /* stay out of the way until the movie is over */
+            SDL_HideWindow(khl_window());
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            SDL_ShowWindow(khl_window());
+            SDL_RaiseWindow(khl_window());
         }
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
     }
 #else
-    fprintf(stderr, "[launcher] would start %s" SEP "%s\n", g_dir, GAME_EXE);
+    fprintf(stderr, "[launcher] would start %s" SEP "%s%s%s\n", g_dir, GAME_EXE, movie ? " with FOB_PLAY_MOVIE=" : "", movie ? movie : "");
 #endif
     return 1;
 }
+
+static int play(void) { return start_game(NULL); }
 
 static const khl_game game = {
     TITLE, "EVIL DEAD", "A Fistful of Boomstick",
