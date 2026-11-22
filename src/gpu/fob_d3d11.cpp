@@ -27,6 +27,7 @@
  *   FOB_VSYNC         0/1    present with vsync
  *   FOB_ASPECT        4:3 | 16:9 | stretch
  *   FOB_TEXFILTER     auto | linear | point | aniso
+ *   FOB_HD_TEXTURES   1 (default): use textures\<hash>_<w>x<h>.png replacement pictures
  *   FOB_CULL          0/1    back-face culling (the CPU rasteriser draws both)
  */
 #define WIN32_LEAN_AND_MEAN
@@ -49,6 +50,11 @@
 
 extern "C" {
 #include "kernel/nv2a_backend.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#include "../third_party/stb_image.h"
 void *xbox_GetMemoryOffset(void);
 void xbox_InputKeySet(int vk, int down);
 void xbox_InputKeysClear(void);
@@ -69,6 +75,7 @@ static struct {
     int scale, win_w, win_h, fullscreen, vsync, cull;
     int aspect;      /* 0 4:3, 1 16:9, 2 stretch */
     int texfilter;   /* 0 auto, 1 linear, 2 point, 3 aniso */
+    int hd;          /* load replacement pictures from the textures folder */
 } g_cfg;
 
 static void load_settings(void)
@@ -98,6 +105,7 @@ static void load_settings(void)
         else if (!strcmp(v, "point")) g_cfg.texfilter = 2;
         else if (!strcmp(v, "aniso")) g_cfg.texfilter = 3;
     }
+    g_cfg.hd = env_int("FOB_HD_TEXTURES", 1);
 }
 
 /* ---- window (own thread) --------------------------------------------------- */
@@ -989,6 +997,50 @@ struct Tex {
     uint32_t checked_frame = 0, w = 0, h = 0;
     int bad_logged = 0;
 };
+
+/* ---- HD replacement pictures ------------------------------------------------
+ * textures\<hash>_<w>x<h>.png next to the exe replaces the game texture whose
+ * contents hash to <hash> (16 hex digits, hash_bytes below; FOB_TEX_DUMP
+ * names its files with the same hash). The picture may be any size: shaders
+ * scale texture coordinates by the game's own width and height, so a 4x
+ * picture simply has four times the detail. The packs are made from the
+ * player's own disc by tools in tools/ (legalpack.py: the copyright screen),
+ * so nothing from the game is shipped. Off with hd_textures = 0
+ * (FOB_HD_TEXTURES=0). */
+struct HdPic {
+    std::vector<uint32_t> px;      /* BGRA, as the decoder writes */
+    uint32_t w = 0, h = 0;
+};
+static std::unordered_map<uint64_t, HdPic> g_hd;   /* by content hash; w == 0: no file */
+
+static const HdPic *hd_find(uint64_t hash, uint32_t gw, uint32_t gh)
+{
+    static char dir[MAX_PATH] = "";
+    auto it = g_hd.find(hash);
+    if (it != g_hd.end())
+        return it->second.w ? &it->second : nullptr;
+    HdPic &p = g_hd[hash];
+    if (!dir[0]) {
+        char *slash;
+        GetModuleFileNameA(NULL, dir, MAX_PATH);
+        if ((slash = strrchr(dir, '\\'))) slash[1] = 0;
+    }
+    char path[MAX_PATH + 64];
+    snprintf(path, sizeof path, "%stextures\\%016llX_%ux%u.png", dir, (unsigned long long)hash, gw, gh);
+    int w, h, n;
+    unsigned char *rgba = stbi_load(path, &w, &h, &n, 4);
+    if (!rgba) return nullptr;
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) { stbi_image_free(rgba); return nullptr; }
+    p.px.resize((size_t)w * h);
+    for (size_t i = 0; i < p.px.size(); i++) {        /* RGBA -> BGRA */
+        const unsigned char *q = rgba + i * 4;
+        p.px[i] = (uint32_t)q[2] | (uint32_t)q[1] << 8 | (uint32_t)q[0] << 16 | (uint32_t)q[3] << 24;
+    }
+    stbi_image_free(rgba);
+    p.w = (uint32_t)w; p.h = (uint32_t)h;
+    fprintf(stderr, "[D3D11] HD picture %016llX_%ux%u.png: %dx%d\n", (unsigned long long)hash, gw, gh, w, h);
+    return &p;
+}
 static std::unordered_map<uint64_t, Tex> g_texs;
 static std::vector<uint32_t> g_decode;
 
@@ -1059,7 +1111,8 @@ static ID3D11ShaderResourceView *tex_get_inner(const Nv2aTexture *t)
             char path[512];
             FILE *f;
             CreateDirectoryA(td, NULL);
-            snprintf(path, sizeof path, "%s\\t_%08X_f%02X_%ux%u.bmp", td, t->offset, t->color, t->width, t->height);
+            snprintf(path, sizeof path, "%s\\t_%08X_f%02X_%ux%u_%016llX.bmp", td, t->offset, t->color, t->width, t->height,
+                     (unsigned long long)h);
             if ((f = fopen(path, "wb"))) {
                 uint32_t W = t->width * 2, H = t->height, row = W * 3, pad = (4 - row % 4) % 4, size = (row + pad) * H, v;
                 uint8_t hdr[54] = { 'B', 'M' };
@@ -1081,12 +1134,14 @@ static ID3D11ShaderResourceView *tex_get_inner(const Nv2aTexture *t)
             }
         }
     }
-    if (!e.tex || e.w != t->width || e.h != t->height) {
+    const HdPic *hd = g_cfg.hd ? hd_find(h, t->width, t->height) : nullptr;
+    const uint32_t up_w = hd ? hd->w : t->width, up_h = hd ? hd->h : t->height;
+    if (!e.tex || e.w != up_w || e.h != up_h) {
         D3D11_TEXTURE2D_DESC td;
         D3D11_SHADER_RESOURCE_VIEW_DESC sv;
         SAFE_RELEASE(e.srv); SAFE_RELEASE(e.tex);
         memset(&td, 0, sizeof td);
-        td.Width = t->width; td.Height = t->height;
+        td.Width = up_w; td.Height = up_h;
         td.MipLevels = 0; td.ArraySize = 1;
         td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_DEFAULT;
@@ -1099,9 +1154,10 @@ static ID3D11ShaderResourceView *tex_get_inner(const Nv2aTexture *t)
         sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         sv.Texture2D.MipLevels = (UINT)-1;
         g_dev->CreateShaderResourceView(e.tex, &sv, &e.srv);
-        e.w = t->width; e.h = t->height;
+        e.w = up_w; e.h = up_h;
     }
-    g_ctx->UpdateSubresource(e.tex, 0, nullptr, g_decode.data(), t->width * 4, 0);
+    if (hd) g_ctx->UpdateSubresource(e.tex, 0, nullptr, hd->px.data(), hd->w * 4, 0);
+    else g_ctx->UpdateSubresource(e.tex, 0, nullptr, g_decode.data(), t->width * 4, 0);
     g_ctx->GenerateMips(e.srv);
     e.hash = h;
     g_st.uploads++;
@@ -1713,11 +1769,7 @@ extern "C" void fob_d3d11_splash(void)
             make_backbuffer();
         }
         g_ctx->OMSetRenderTargets(1, &g_bb_rtv, nullptr);
-        {   /* white bars at the logo's own colour, faded like the picture */
-            float wv = (float)a;
-            const float bar[4] = { wv, wv, wv, 1 };
-            g_ctx->ClearRenderTargetView(g_bb_rtv, a > 0 ? bar : black);
-        }
+        g_ctx->ClearRenderTargetView(g_bb_rtv, black);   /* black bars around the picture */
         sw = (float)g_bb_w; sh = (float)g_bb_h;
         if (sw / sh > aspect) { vh = sh; vw = sh * aspect; } else { vw = sw; vh = sw / aspect; }
         vp.TopLeftX = (sw - vw) * 0.5f; vp.TopLeftY = (sh - vh) * 0.5f;

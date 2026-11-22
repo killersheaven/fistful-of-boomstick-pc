@@ -90,14 +90,25 @@ target_sources(${PROJECT_NAME} PRIVATE src/gpu/fob_d3d11.cpp src/game.rc)
 target_include_directories(${PROJECT_NAME} PRIVATE ${XBOXRECOMP_DIR}/src)
 set_source_files_properties(src/gpu/fob_d3d11.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-O2")
 target_link_options(${PROJECT_NAME} PRIVATE -static-libgcc -static-libstdc++ -static)
-# The launcher: settings window that writes settings.ini and starts the game.
+# The launcher: the shared Killers' Heaven launcher (kh-launcher/, SDL2) with
+# this game's settings. It writes settings.ini and starts the game. SDL2 is
+# linked statically, so Launcher.exe stays a single file; only the launcher
+# uses SDL, the game does not.
+set(SDL2_MINGW "" CACHE PATH "SDL2-devel-<ver>-mingw: its x86_64-w64-mingw32 folder")
+if(NOT SDL2_MINGW)
+    message(FATAL_ERROR "Set SDL2_MINGW to the x86_64-w64-mingw32 folder of SDL2-devel-2.30.9-mingw "
+                        "(https://github.com/libsdl-org/SDL/releases/tag/release-2.30.9)")
+endif()
 add_executable(Launcher WIN32
     src/launcher/launcher.c
     src/launcher/launcher.rc
+    kh-launcher/khl.c
     ${XBOXRECOMP_DIR}/src/input/keyboard.c
     ${XBOXRECOMP_DIR}/src/input/input_map.c)
-target_include_directories(Launcher PRIVATE ${XBOXRECOMP_DIR}/src/input ${XBOXRECOMP_DIR}/src ${XBOXRECOMP_DIR}/include)
-target_link_libraries(Launcher PRIVATE comctl32 shell32 ole32 gdi32 user32 msimg32)
+target_include_directories(Launcher PRIVATE kh-launcher ${SDL2_MINGW}/include/SDL2
+    ${XBOXRECOMP_DIR}/src/input ${XBOXRECOMP_DIR}/src ${XBOXRECOMP_DIR}/include)
+target_link_libraries(Launcher PRIVATE ${SDL2_MINGW}/lib/libSDL2.a
+    setupapi winmm imm32 version ole32 oleaut32 shell32 gdi32 user32 advapi32 cfgmgr32 uuid)
 target_link_options(Launcher PRIVATE -static)
 # Windows SDK libraries needed at link time
 target_link_libraries(${PROJECT_NAME} PRIVATE

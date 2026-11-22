@@ -9,6 +9,7 @@
  *   [display]  renderer = gpu|cpu   fullscreen = 0|1   window = 1280x960
  *              render_scale = 1..8  aspect = 4:3|16:9|stretch  vsync = 0|1
  *              texture_filter = auto|linear|point|aniso
+ *              hd_textures = 0|1 (replacement pictures in textures\, default 1)
  *   [game]     widescreen = 0|1 (the console's 16:9 setting, which the game
  *              reads)   progressive = 0|1 (480p)   data = <folder with default.xbe>
  *   [audio]    enabled = 0|1
@@ -79,6 +80,7 @@ static void apply(const char *sec, const char *key, const char *val)
         else if (!strcmp(key, "vsync"))      put("FOB_VSYNC", truthy(val) ? "1" : "0");
         else if (!strcmp(key, "texture_filter")) put("FOB_TEXFILTER", val);
         else if (!strcmp(key, "cull"))       put("FOB_CULL", truthy(val) ? "1" : "0");
+        else if (!strcmp(key, "hd_textures")) put("FOB_HD_TEXTURES", truthy(val) ? "1" : "0");
     } else if (!strcmp(sec, "game")) {
         if (!strcmp(key, "widescreen") && truthy(val)) put("RECOMP_VIDEO_WIDESCREEN", "1");
         else if (!strcmp(key, "progressive") && truthy(val)) put("RECOMP_VIDEO_480P", "1");

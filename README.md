@@ -6,14 +6,14 @@ This is a static recompilation of the Xbox version (2003; USA/Europe, NTSC 60 Hz
 It uses [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) v0.18.0 (commit 37b61d5) plus the patch in `patches/`.
 No game data is included; you need your own disc.
 
-## Status (v0.3.1, 2026-11-22)
+## Status (v0.4.0, 2026-11-22)
 - The game boots through the logos, movies and menus into gameplay with sound and input.
 - The Direct3D 11 renderer runs at a locked 60 fps.
   - It ports the NV2A register combiners to an HLSL uber-shader.
   - It caches textures by hash and supports render-to-texture.
   - Combiner shaders are specialised per setup (v0.3.0).
 - The CPU rasteriser from the toolkit is still available (`renderer = cpu`).
-- The Win32 launcher sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
+- The launcher (the shared Killers' Heaven launcher) sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
   Its settings go to `settings.ini`.
   The widescreen option is disabled for now: the game crashes at start-up with it (v0.3.1).
 - A Killers' Heaven splash screen shows at start-up.
@@ -28,9 +28,11 @@ No game data is included; you need your own disc.
 - `src/settings.c`: reads `settings.ini` into environment switches.
 - `src/recomp_manual.c`: title hooks. D3D_BlockOnTime uses the GPU semaphore.
 - `src/gpu/fob_d3d11.cpp`: the Direct3D 11 backend for the NV2A pushbuffer executor.
-- `src/launcher/`: the launcher. `logo.rgba` is generated from `assets/killers-heaven-logo.png`.
+- `src/launcher/`: this game's launcher settings (Display, Keyboard, Controller, Game pages).
+- `kh-launcher/`: the shared Killers' Heaven launcher (the same look as Hail to the King's), built on SDL2.
 - `src/version.h`: the version and credit strings used by the exes and their resources.
 - `tools/make_splash.py`: builds `src/gpu/splash.rgba`, the start-up splash.
+- `tools/legalpack.py`: makes the HD copyright screen from the player's own `gfx/LGL.xmf` (see below).
 - `mingw-toolchain.cmake`: the llvm-mingw cross toolchain file.
 - `patches/xboxrecomp-fob.patch`: changes to the toolkit:
   - the backend `draw_ex` and `present` hooks
@@ -47,10 +49,18 @@ Run these from the repository root:
 ```
 git clone https://github.com/sp00nznet/xboxrecomp && (cd xboxrecomp && git checkout 37b61d5 && git apply ../patches/xboxrecomp-fob.patch)
 XBE=/path/to/default.xbe ./regen.sh          # lift the XBE into src/recomp/gen
-cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DLLVM_MINGW=/path/to/llvm-mingw
+# SDL2 for the launcher: SDL2-devel-2.30.9-mingw from https://github.com/libsdl-org/SDL/releases
+cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DLLVM_MINGW=/path/to/llvm-mingw \
+      -DSDL2_MINGW=/path/to/SDL2-2.30.9/x86_64-w64-mingw32
 cmake --build build-win -j
 ```
 Put `Launcher.exe` and `fistful_of_boomstick.exe` next to a `game/` folder that holds the disc files.
+
+### HD copyright screen (optional)
+`python3 tools/legalpack.py game/gfx/LGL.xmf textures` redraws the legal screen at 4x from your own
+disc file, with sharp text and our credit line in red. The game loads it from `textures/` next to
+the exe (named by the original picture's hash); `hd_textures = off` in `settings.ini` turns it off.
+Needs Python 3 with numpy and Pillow.
 After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one step.
 
 ### Paths
