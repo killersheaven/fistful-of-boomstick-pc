@@ -1769,11 +1769,7 @@ extern "C" void fob_d3d11_splash(void)
             make_backbuffer();
         }
         g_ctx->OMSetRenderTargets(1, &g_bb_rtv, nullptr);
-        {   /* white bars at the logo's own colour, faded like the picture */
-            float wv = (float)a;
-            const float bar[4] = { wv, wv, wv, 1 };
-            g_ctx->ClearRenderTargetView(g_bb_rtv, a > 0 ? bar : black);
-        }
+        g_ctx->ClearRenderTargetView(g_bb_rtv, black);   /* black bars around the picture */
         sw = (float)g_bb_w; sh = (float)g_bb_h;
         if (sw / sh > aspect) { vh = sh; vw = sh * aspect; } else { vw = sw; vh = sw / aspect; }
         vp.TopLeftX = (sw - vw) * 0.5f; vp.TopLeftY = (sh - vh) * 0.5f;
