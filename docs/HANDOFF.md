@@ -80,7 +80,7 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
   - **Game tab:** widescreen (**disabled: it crashes**), 480p, sound, data folder, credits.
   - Writes `settings.ini`. Play runs the game with stdout and stderr going to `log.txt`.
   - `FOB_LAUNCHER_TAB` opens a given tab (for testing).
-- **`src/version.h`:** 0.3.1. Credit string: "Unofficial recompilation (c) 2026 Killers' Heaven". "PC" was dropped deliberately so other platforms can use the same wording; don't put it back.
+- **`src/version.h`:** 0.4.0. Credit string: "Unofficial recompilation (c) 2026 Killers' Heaven". "PC" was dropped deliberately so other platforms can use the same wording; don't put it back.
 
 ### Toolkit patch (`patches/xboxrecomp-fob.patch`) — main points
 - **`kernel/nv2a_backend.h` and `nv2a_pb_exec.c`:**
@@ -99,7 +99,7 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
 
 ---
 
-## 4. Status (v0.3.1)
+## 4. Status (v0.4.0)
 
 **Working on the user's PC (RTX-class GPU, fullscreen 2560x1600):**
 - **Splash, then the THQ and VIS logo movies, then the attract movie** with "Press START", then the title menu and options.
@@ -107,6 +107,7 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
 - **Locked 60 fps** with up to about 1,000 draws per frame.
 - **Sound:** music, movie audio and dialogue have always been clean. **Sound effects were fixed on 2026-11-22** (§5.4).
 - **Launcher, branding, Alt+F4, controller and keyboard** all work.
+- **v0.4.0:** the launcher is the shared Killers' Heaven launcher (`kh-launcher/`, 1.1.0, identical to Hail to the King's copy). The HD copyright screen is made from the player's own `gfx/LGL.xmf` by `tools/legalpack.py`, with our credit line in red. The splash has black bars instead of white.
 
 **Open problems, in priority order:**
 1. **Level 3D: the ground is black and the walls are flat grey (untextured-looking).**

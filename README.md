@@ -6,7 +6,7 @@ This is a static recompilation of the Xbox version (2003; USA/Europe, NTSC 60 Hz
 It uses [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) v0.18.0 (commit 37b61d5) plus the patch in `patches/`.
 No game data is included; you need your own disc.
 
-## Status (v0.3.1, 2026-11-22)
+## Status (v0.4.0, 2026-11-22)
 - The game boots through the logos, movies and menus into gameplay with sound and input.
 - The Direct3D 11 renderer runs at a locked 60 fps.
   - It ports the NV2A register combiners to an HLSL uber-shader.
