@@ -56,7 +56,7 @@ y = ly + logo.height + 46
 T1, T2, T3 = ((22, 22, 24, 255), (45, 45, 48, 255), (60, 60, 64, 255)) if STYLE == "grey" \
     else ((236, 236, 236, 255), (170, 170, 170, 255), (110, 110, 114, 255))
 centred(title, y, 34, T1, bold=True)
-centred("Unofficial PC recompilation", y + 52, 24, T2)
+centred("Unofficial recompilation", y + 52, 24, T2)
 centred(f"\u00a9 {year} Killers' Heaven", y + 88, 24, T2)
 centred("A free fan project, not affiliated with or endorsed by the rights holders.",
         H - 74, 17, T3)

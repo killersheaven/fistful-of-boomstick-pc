@@ -1,6 +1,6 @@
 # Evil Dead: A Fistful of Boomstick — native PC port
 
-**A Killers' Heaven project.** Unofficial PC recompilation (c) 2026 Killers' Heaven.
+**A Killers' Heaven project.** Unofficial recompilation (c) 2026 Killers' Heaven.
 
 This is a static recompilation of the Xbox version (2003; USA/Europe, NTSC 60 Hz, Redump-verified XISO).
 It uses [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) v0.18.0 (commit 37b61d5) plus the patch in `patches/`.

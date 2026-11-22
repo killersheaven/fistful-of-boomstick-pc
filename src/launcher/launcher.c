@@ -1,6 +1,6 @@
 /*
  * Evil Dead: A Fistful of Boomstick -- launcher.
- * Unofficial PC recompilation (c) 2026 Killers' Heaven.
+ * Unofficial recompilation (c) 2026 Killers' Heaven.
  *
  * A small native window that edits settings.ini (read by the game at start,
  * see src/settings.c) and starts fistful_of_boomstick.exe next to it, with the
@@ -735,7 +735,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     logo_build(D(380));
     title = mk(g_main, "STATIC", TITLE, SS_CENTER, 20, 108, 560, 30, 0);
     SendMessageA(title, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
-    mk(g_main, "STATIC", "Native PC port of the Xbox version  -  a Killers' Heaven project",
+    mk(g_main, "STATIC", "Native port of the Xbox version  -  a Killers' Heaven project",
        SS_CENTER, 20, 138, 560, 20, 0);
 
     g_tab = mk(g_main, WC_TABCONTROLA, "", WS_CLIPSIBLINGS | WS_TABSTOP, 12, 168, 576, 430, ID_TAB);

@@ -1,6 +1,6 @@
 /*
  * Evil Dead: A Fistful of Boomstick -- Direct3D 11 render back end.
- * Unofficial PC recompilation (c) 2026 Killers' Heaven.
+ * Unofficial recompilation (c) 2026 Killers' Heaven.
  *
  * The pushbuffer executor (xboxrecomp nv2a_pb_exec.c) decodes what the game
  * asks the NV2A to draw and runs its vertex programs on the CPU. Without a

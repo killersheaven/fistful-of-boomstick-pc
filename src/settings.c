@@ -1,5 +1,5 @@
 /*
- * Unofficial PC recompilation (c) 2026 Killers' Heaven.
+ * Unofficial recompilation (c) 2026 Killers' Heaven.
  *
  * settings.ini -> environment, read once at start-up, before anything reads
  * its RECOMP_* / FOB_* switches. The launcher writes this file; every key is
@@ -155,8 +155,8 @@ static int parse(FILE *f);
 void fob_load_settings(void)
 {
     FILE *f;
-    fprintf(stderr, "Evil Dead: A Fistful of Boomstick - native PC port " FOB_VERSION_STR "\n"
-                    "Unofficial PC recompilation (c) 2026 Killers' Heaven\n");
+    fprintf(stderr, "Evil Dead: A Fistful of Boomstick - native port " FOB_VERSION_STR "\n"
+                    "Unofficial recompilation (c) 2026 Killers' Heaven\n");
     if ((f = open_named("debug.ini")) != NULL) {     /* read first: it wins */
         fprintf(stderr, "[settings] %d values from debug.ini\n", parse(f));
     }

@@ -12,7 +12,7 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName",      FOB_CREDIT
-      VALUE "FileDescription",  "Evil Dead: A Fistful of Boomstick (native PC port)"
+      VALUE "FileDescription",  "Evil Dead: A Fistful of Boomstick (native port)"
       VALUE "FileVersion",      FOB_VERSION_STR
       VALUE "InternalName",     "fistful_of_boomstick"
       VALUE "LegalCopyright",   FOB_COPYRIGHT

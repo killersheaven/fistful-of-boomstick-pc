@@ -1,5 +1,5 @@
 /* Evil Dead: A Fistful of Boomstick -- host entry point.
- * Unofficial PC recompilation (c) 2026 Killers' Heaven. */
+ * Unofficial recompilation (c) 2026 Killers' Heaven. */
 #ifndef _WIN32
 #define _GNU_SOURCE
 #endif
