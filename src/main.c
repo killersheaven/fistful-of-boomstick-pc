@@ -360,6 +360,10 @@ static void fob_default_env(void)
         { "RECOMP_TITLE_KEVENTS", "1" }, { "RECOMP_PB_EXEC", "1" },
         { "RECOMP_VBLANK", "paced" }, { "RECOMP_KEYBOARD", "1" },
         { "RECOMP_FLIP_PACING", "1" },
+        /* Keep contiguous blocks off the image's physical pages: the game's 31 MB
+         * pool otherwise overlaps the end of .data, where the level sound banks
+         * live, and the APU read the empty window copy (noise on every effect). */
+        { "RECOMP_CONTIG_AVOID_IMAGE", "1" },
         { "RECOMP_WINDOW_TITLE", "Evil Dead: A Fistful of Boomstick - Killers' Heaven Recomp" },
     };
     size_t i;
