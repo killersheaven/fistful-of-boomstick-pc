@@ -24,14 +24,15 @@ For the next agent (Claude or human). This covers everything done on *Evil Dead:
 
 ## 2. Build
 
-The container cross-compiles Windows exes with llvm-mingw.
+The container cross-compiles Windows exes with llvm-mingw. No path is fixed; see the README's "Paths" table for every setting.
 ```
-# toolkit at 37b61d5 with the patch applied: /home/claude/sp00nznet/xboxrecomp
-cd ~/edc/games/fistful-of-boomstick
-XBE=~/fob/game/default.xbe ./regen.sh          # lift + generate src/recomp/gen (SKIP_DISASM=1: re-lift only)
-cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DXBOXRECOMP_DIR=/home/claude/sp00nznet/xboxrecomp
+# from the repo root; toolkit at 37b61d5 with the patch applied, in ./xboxrecomp (or set XBOXRECOMP)
+git clone https://github.com/sp00nznet/xboxrecomp && (cd xboxrecomp && git checkout 37b61d5 && git apply ../patches/xboxrecomp-fob.patch)
+XBE=/path/to/default.xbe ./regen.sh            # lift + generate src/recomp/gen (SKIP_DISASM=1: re-lift only)
+cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DLLVM_MINGW=/path/to/llvm-mingw
 cmake --build build-win -j16                   # -> Launcher.exe, fistful_of_boomstick.exe (both static)
 ```
+After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one go. The lift needs Python 3 with `capstone`.
 - **Generated code isn't committed.** `src/recomp/gen` is about 31 MB and comes from the user's XBE.
 - **Splash image:** `tools/make_splash.py` writes `src/gpu/splash.rgba` (`SPLASH_STYLE=grey`, the chosen look). `game.rc` embeds it as RCDATA 102, and CMake rebuilds the `.rc` when it changes.
 - **Launcher logo:** `src/launcher/logo.rgba` comes from `assets/killers-heaven-logo.png` (RCDATA 101).
