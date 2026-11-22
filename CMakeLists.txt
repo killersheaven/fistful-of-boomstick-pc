@@ -1,13 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
 # ============================================================================
-# YOUR_GAME_NAME - Static Recompilation
+# Evil Dead: A Fistful of Boomstick - static recompilation (Killers' Heaven)
 #
-# Copy this template to your game project root and customize:
-#   1. Change the project name below
-#   2. Set XBOXRECOMP_DIR to where you cloned xboxrecomp
-#   3. Adjust source file lists as you add game-specific code
-#   4. Add any game-specific compile definitions or link libraries
+# Needs a patched xboxrecomp checkout (see README.md). Point at it with
+#   -DXBOXRECOMP_DIR=/path/to/xboxrecomp   or the XBOXRECOMP environment
+# variable. With neither, ./xboxrecomp next to this file is used.
 # ============================================================================
 
 project(fistful_of_boomstick C CXX)
@@ -26,15 +24,21 @@ add_compile_definitions(
 
 # ── xboxrecomp toolkit ──────────────────────────────────────────
 #
-# Option A: xboxrecomp as a subdirectory (simplest)
-#   Place xboxrecomp/ next to your game project and use a relative path.
-#
-# Option B: find_package (if you install xboxrecomp system-wide)
-#   find_package(xboxrecomp REQUIRED)
-#
-# Adjust this path to point to your xboxrecomp clone:
-set(XBOXRECOMP_DIR "/home/claude/sp00nznet/xboxrecomp" CACHE PATH
-    "Path to the xboxrecomp toolkit root directory")
+# Resolution order: -DXBOXRECOMP_DIR, then $XBOXRECOMP (the variable regen.sh
+# uses too), then ./xboxrecomp beside this file (where README.md clones it).
+if(DEFINED ENV{XBOXRECOMP} AND NOT "$ENV{XBOXRECOMP}" STREQUAL "")
+    set(_xr_default "$ENV{XBOXRECOMP}")
+else()
+    set(_xr_default "${CMAKE_CURRENT_SOURCE_DIR}/xboxrecomp")
+endif()
+set(XBOXRECOMP_DIR "${_xr_default}" CACHE PATH
+    "Path to the patched xboxrecomp toolkit root directory")
+if(NOT EXISTS "${XBOXRECOMP_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR
+        "xboxrecomp not found at '${XBOXRECOMP_DIR}'.\n"
+        "Clone it (see README.md) and pass -DXBOXRECOMP_DIR=<path> "
+        "or set the XBOXRECOMP environment variable.")
+endif()
 
 # Add xboxrecomp as a subdirectory -- this builds all 6 runtime libraries
 # and provides the 'xboxrecomp' umbrella target to link against.
@@ -56,9 +60,6 @@ set(GAME_SOURCES
     src/main.c
     src/recomp_manual.c
     src/settings.c
-    # Add game-specific sources here, e.g.:
-    # src/asset_loader.c
-    # src/custom_renderer.c
 )
 
 # The recomp pipeline also generates a dispatch header and function declarations.
@@ -133,23 +134,9 @@ if(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE /bigobj)
 endif()
 
-# ── Game-specific additions ─────────────────────────────────────
-#
-# Add any game-specific libraries, loaders, or custom renderers below.
-# Examples:
-#
-# # Custom texture loader for your game's format
-# target_sources(${PROJECT_NAME} PRIVATE src/texture_loader.c)
-#
-# # If your game uses RenderWare, you may need a RW bridge layer
-# target_sources(${PROJECT_NAME} PRIVATE src/rw_bridge.c)
-#
-# # Additional compile definitions for debugging
-# target_compile_definitions(${PROJECT_NAME} PRIVATE
-#     ENABLE_ICALL_TRACE=1
-#     VERBOSE_KERNEL_LOG=1
-# )
-
+# ── Resource dependencies ───────────────────────────────────────
+# Debug switches such as ENABLE_ICALL_TRACE=1 can be added with
+# -DCMAKE_C_FLAGS=-DENABLE_ICALL_TRACE=1 at configure time.
 if(WIN32)
   set_source_files_properties(src/game.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/splash.rgba)
 endif()

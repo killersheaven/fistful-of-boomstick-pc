@@ -18,21 +18,15 @@
  * 7. Install VEH crash handler for diagnostics
  * 8. Call the game's original entry point (recompiled)
  *
- * Customize this file for your game:
- *   - Set YOUR_GAME_ENTRY_POINT to the XBE entry point address
- *   - Set YOUR_GAME_XBE_PATH to where the XBE file lives
- *   - Set YOUR_GAME_DIR to the game data directory
- *   - Add any CRT global pre-initialization your game needs
- *   - Customize the VEH handler for game-specific crash diagnosis
- *
- * XBE Details (fill in from xbe_parser output):
- *   Title:       Evil Dead: A Fistful of Boomstick
- *   Title ID:    0x00000000
- *   Base addr:   0x00010000
- *   Entry point: 0x00000000
- *   Code size:   ~??? KB (.text)
- *   Sections:    ?? (list them)
- *   Kernel imports: ??
+ * XBE details (default.xbe, USA/Europe retail, read from the XBE header):
+ *   Title:          Evil Dead: A Fistful Of Boomstick
+ *   Title ID:       0x5451000B
+ *   Base addr:      0x00010000
+ *   Entry point:    0x000B3732
+ *   Code size:      ~809 KB (.text, 0x000CA2D0 bytes at 0x00011000)
+ *   Sections (11):  .text, D3D, XMV, D3DX, DSOUND, XPP, .rdata, .data,
+ *                   DOLBY, $$XTIMAGE, .XTLID
+ *   Kernel imports: 141 (thunk table at 0x001549C0, the start of .rdata)
  */
 
 #ifdef _WIN32
@@ -89,13 +83,11 @@ extern ptrdiff_t g_xbox_mem_offset;
 
 /* ── XBE Constants ─────────────────────────────────────────── */
 
-/*
- * TODO: Set these from your xbe_parser output.
- * Run: py -3 -m tools.xbe_parser game/default.xbe
- */
-#define YOUR_GAME_ENTRY_POINT   0x000B3732  /* XBE entry point VA */
-static const char *YOUR_GAME_XBE_PATH = "game/default.xbe";
-static const char *YOUR_GAME_DIR = "game";
+/* From xbe_parser (python3 -m tools.xbe_parser game/default.xbe). The paths
+ * are defaults; settings.ini's data directory or argv[1] replaces them. */
+#define FOB_ENTRY_POINT   0x000B3732  /* XBE entry point VA */
+static const char *g_xbe_path = "game/default.xbe";
+static const char *g_game_dir = "game";
 
 /* ── Forward declarations ──────────────────────────────────── */
 
@@ -113,11 +105,6 @@ extern int recomp_dispatch_init(void);
  * When the recompiled game hits an access violation, this handler prints
  * the faulting address, all Xbox register values, and a native stack trace.
  * This is your primary debugging tool during bring-up.
- *
- * Customize this for your game:
- *   - Add game-specific address checks (GPU register probes, etc.)
- *   - Add dumps of game-specific globals (heap handles, state flags)
- *   - Add SEH simulation if your game uses __try/__except
  */
 /* Name the guest function a fault happened in, and recover the call chain.
  *
@@ -243,11 +230,11 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
         uintptr_t fault_addr = ep->ExceptionRecord->ExceptionInformation[1];
 
         /*
-         * GPU register probe at 0xFD000000 range.
-         * Some games probe NV2A registers directly. On real hardware this
-         * returns GPU state; here we just skip the instruction.
-         * TODO: Implement mini x86-64 decoder for instruction skipping,
-         * or connect to the xbox_nv2a library for proper handling.
+         * NV2A register window (0xFD000000-0xFDFFFFFF).
+         * This title drives the GPU through the pushbuffer, which the
+         * runtime's executor (nv2a_pb_exec) consumes, so it never touches
+         * these registers directly. A fault here is a real bug, so it is
+         * left to the next handler rather than stepped over.
          */
         if (fault_addr >= 0xFD000000 && fault_addr < 0xFE000000) {
             return EXCEPTION_CONTINUE_SEARCH;
@@ -274,18 +261,6 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
         fprintf(stderr, "  Xbox VA of fault: 0x%08X\n",
             (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset));
         print_guest_context((void *)ep->ContextRecord->Rip);
-
-        /*
-         * TODO: Add game-specific diagnostics here. Examples:
-         *
-         * Dump CRT heap handle:
-         *   uint32_t heap = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + HEAP_HANDLE_VA);
-         *   fprintf(stderr, "  CRT heap handle: 0x%08X\n", heap);
-         *
-         * Dump game state:
-         *   uint32_t state = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + GAME_STATE_VA);
-         *   fprintf(stderr, "  Game state: %u\n", state);
-         */
 
         /* Print native stack return addresses for debugging */
         {
@@ -444,7 +419,7 @@ static int game_main(void)
 #endif
 
     /* Step 1: Load XBE */
-    if (!load_xbe(YOUR_GAME_XBE_PATH, &xbe_data, &xbe_size)) {
+    if (!load_xbe(g_xbe_path, &xbe_data, &xbe_size)) {
         MessageBoxA(NULL, "Failed to load default.xbe.\n"
                     "Place the game files in the 'game' subdirectory.",
                     "Recomp", MB_ICONERROR);
@@ -492,7 +467,7 @@ static int game_main(void)
     /* Step 4: Set game directory for file I/O path translation */
     {
         extern void xbox_path_init(const char *game_dir, const char *save_dir);
-        xbox_path_init(YOUR_GAME_DIR, NULL);
+        xbox_path_init(g_game_dir, NULL);
     }
 
     /* Step 5: Initialize kernel bridge (thunk table in Xbox memory) */
@@ -502,22 +477,12 @@ static int game_main(void)
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;
 
-    /*
-     * TODO: Pre-initialize CRT globals if needed.
-     *
-     * Many Xbox games use the MSVC CRT. The CRT's __heap_init sets up a
-     * heap descriptor at a game-specific address. You may need to
-     * pre-initialize __active_heap to avoid small-block heap issues:
-     *
-     *   uint32_t *active_heap = (uint32_t *)((uint8_t *)g_xbox_mem_offset + ACTIVE_HEAP_VA);
-     *   *active_heap = 1;  // 1 = system heap (HeapAlloc), avoids SBH init
-     *
-     * Find ACTIVE_HEAP_VA by searching the disassembly for __heap_init
-     * or by looking for the CRT's __active_heap global in the data section.
-     */
+    /* No CRT globals need seeding: the title's own CRT start-up (reached
+     * from the entry point) sets up its heap, and the game boots into
+     * gameplay without any pre-initialisation. */
 
     printf("\n=== Initialization complete ===\n");
-    printf("Entry point: 0x%08X\n", YOUR_GAME_ENTRY_POINT);
+    printf("Entry point: 0x%08X\n", FOB_ENTRY_POINT);
     printf("ESP: 0x%08X\n", g_esp);
 
     /* Build the flat dispatch table before the guest runs.
@@ -606,14 +571,14 @@ int main(int argc, char **argv)
     extern const char *fob_settings_data_dir(void);
     fob_load_settings();
     if (argc <= 1 && fob_settings_data_dir()) {
-        YOUR_GAME_DIR = fob_settings_data_dir();
-        snprintf(xbe, sizeof xbe, "%s/default.xbe", YOUR_GAME_DIR);
-        YOUR_GAME_XBE_PATH = xbe;
+        g_game_dir = fob_settings_data_dir();
+        snprintf(xbe, sizeof xbe, "%s/default.xbe", g_game_dir);
+        g_xbe_path = xbe;
     }
     if (argc > 1) {
-        YOUR_GAME_DIR = argv[1];
+        g_game_dir = argv[1];
         snprintf(xbe, sizeof xbe, "%s/default.xbe", argv[1]);
-        YOUR_GAME_XBE_PATH = xbe;
+        g_xbe_path = xbe;
     }
     return game_main();
 }
