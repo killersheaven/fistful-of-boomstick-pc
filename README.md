@@ -12,7 +12,7 @@ No game data is included; you need your own disc.
   - It ports the NV2A register combiners to an HLSL uber-shader.
   - It caches textures by hash and supports render-to-texture.
 - The CPU rasteriser from the toolkit is still available (`renderer = cpu`).
-- The Win32 launcher sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
+- The launcher (the shared Killers' Heaven launcher) sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
   Its settings go to `settings.ini`.
 - Planned: PS2 version support.
 
@@ -24,7 +24,8 @@ No game data is included; you need your own disc.
 - `src/settings.c`: reads `settings.ini` into environment switches.
 - `src/recomp_manual.c`: title hooks. D3D_BlockOnTime uses the GPU semaphore.
 - `src/gpu/fob_d3d11.cpp`: the Direct3D 11 backend for the NV2A pushbuffer executor.
-- `src/launcher/`: the launcher. `logo.rgba` is generated from `assets/killers-heaven-logo.png`.
+- `src/launcher/`: this game's launcher settings (Display, Keyboard, Controller, Game pages).
+- `kh-launcher/`: the shared Killers' Heaven launcher (the same look as Hail to the King's), built on SDL2.
 - `patches/xboxrecomp-fob.patch`: changes to the toolkit:
   - the backend `draw_ex` and `present` hooks
   - x86-64 trapped MMIO for the APU, AC'97 and OHCI
@@ -37,7 +38,9 @@ No game data is included; you need your own disc.
 ```
 git clone https://github.com/sp00nznet/xboxrecomp && (cd xboxrecomp && git checkout 37b61d5 && git apply ../patches/xboxrecomp-fob.patch)
 XBE=/path/to/default.xbe ./regen.sh          # lift the XBE into src/recomp/gen
-cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DXBOXRECOMP_DIR=$PWD/xboxrecomp
+# SDL2 for the launcher: SDL2-devel-2.30.9-mingw from https://github.com/libsdl-org/SDL/releases
+cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DXBOXRECOMP_DIR=$PWD/xboxrecomp \
+      -DSDL2_MINGW=/path/to/SDL2-2.30.9/x86_64-w64-mingw32
 cmake --build build-win -j
 ```
 Put `Launcher.exe` and `fistful_of_boomstick.exe` next to a `game/` folder that holds the disc files.

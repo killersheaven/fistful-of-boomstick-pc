@@ -1,8 +1,6 @@
 #include <winver.h>
 #include "../version.h"
 
-/* The Killers' Heaven logo: <uint32 width><uint32 height> then RGBA rows. */
-101 RCDATA "logo.rgba"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION FOB_VERSION_BIN

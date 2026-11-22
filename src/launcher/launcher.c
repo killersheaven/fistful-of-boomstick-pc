@@ -2,33 +2,50 @@
  * Evil Dead: A Fistful of Boomstick -- launcher.
  * Unofficial recompilation (c) 2026 Killers' Heaven.
  *
- * A small native window that edits settings.ini (read by the game at start,
- * see src/settings.c) and starts fistful_of_boomstick.exe next to it, with the
- * game's log going to log.txt. Four tabs: Display, Keyboard, Controller, Game.
+ * Edits settings.ini (read by the game at start, see src/settings.c) and
+ * starts fistful_of_boomstick.exe next to it, with the game's log going to
+ * log.txt. The window itself is the shared Killers' Heaven launcher
+ * (kh-launcher/, the same look as Hail to the King's); this file is only what
+ * is particular to this game: its settings and its four option pages
+ * (Display, Keyboard, Controller, Game).
  *
  * The key names and the default key map come from the toolkit's own input
  * code (keyboard.c / input_map.c, compiled in), so what is written here is
  * exactly what the game parses.
+ *
+ * It builds on Linux too (the play button only says where the game would
+ * start), so the window can be tested without Windows.
  */
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
-#include <commctrl.h>
 #include <shlobj.h>
+#endif
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include <SDL_syswm.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 
 #include "input_map.h"
 #include "../version.h"
+#include "khl.h"
 
 void xbox_InputKeyboardBindings(InputBindings *b);   /* keyboard.c: the default map */
 
 #define GAME_EXE   "fistful_of_boomstick.exe"
 #define TITLE      "Evil Dead: A Fistful of Boomstick"
+#define PATH_LEN   1024
+
+#ifdef _WIN32
+#define SEP "\\"
+#else
+#define SEP "/"
+#endif
 
 /* ---- settings model --------------------------------------------------------- */
 
@@ -41,7 +58,7 @@ static struct {
     int vsync;
     int texfilter;       /* 0 auto 1 linear 2 point 3 aniso */
     int widescreen, progressive, sound;
-    char data[MAX_PATH];
+    char data[PATH_LEN];
     InputBindings keys;
     InputPadMap pad;
 } S;
@@ -50,7 +67,6 @@ static struct {
  * desktop), each shown with its aspect ratio. Filled by build_windows(). */
 #define MAX_WINDOWS 40
 static char g_win_key[MAX_WINDOWS][16], g_win_label[MAX_WINDOWS][48];
-static const char *k_windows[MAX_WINDOWS], *k_window_labels[MAX_WINDOWS];
 static int N_WINDOWS, g_win_default;
 
 static const char *aspect_name(int w, int h)
@@ -77,8 +93,7 @@ static int add_window(int w, int h)
     if (N_WINDOWS >= MAX_WINDOWS) return -1;
     i = N_WINDOWS++;
     snprintf(g_win_key[i], sizeof g_win_key[i], "%dx%d", w, h);
-    k_windows[i] = g_win_key[i];
-    k_window_labels[i] = g_win_label[i];
+    g_win_label[i][0] = 0;
     return i;
 }
 
@@ -93,30 +108,27 @@ static int win_cmp(const void *a, const void *b)
 static void build_windows(void)
 {
     static const int fallback[][2] = { {1280,720}, {1280,960}, {1600,900}, {1920,1080}, {2560,1440} };
-    int dw = GetSystemMetrics(SM_CXSCREEN), dh = GetSystemMetrics(SM_CYSCREEN);
-    DEVMODEA dm;
-    DWORD m;
-    int i, best = -1, best_area = 0;
+    SDL_DisplayMode desk, dm;
+    int dw = 1920, dh = 1080, m, i, best = -1, best_area = 0;
 
+    if (SDL_GetDesktopDisplayMode(0, &desk) == 0) { dw = desk.w; dh = desk.h; }
     N_WINDOWS = 0;
-    memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
-    for (m = 0; EnumDisplaySettingsA(NULL, m, &dm); m++) {
-        int w = (int)dm.dmPelsWidth, h = (int)dm.dmPelsHeight;
-        if (w < 640 || h < 480 || w > dw || h > dh || w < h) continue;
-        add_window(w, h);
+    for (m = 0; m < SDL_GetNumDisplayModes(0); m++) {
+        if (SDL_GetDisplayMode(0, m, &dm)) continue;
+        if (dm.w < 640 || dm.h < 480 || dm.w > dw || dm.h > dh || dm.w < dm.h) continue;
+        add_window(dm.w, dm.h);
     }
     if (N_WINDOWS < 2)
         for (i = 0; i < (int)(sizeof fallback / sizeof fallback[0]); i++)
             if (fallback[i][0] <= dw && fallback[i][1] <= dh) add_window(fallback[i][0], fallback[i][1]);
     if (dw >= 640 && dh >= 480) add_window(dw, dh);
+    if (!N_WINDOWS) add_window(640, 480);
     qsort(g_win_key, N_WINDOWS, sizeof g_win_key[0], win_cmp);
     for (i = 0; i < N_WINDOWS; i++) {
         int w, h, area;
         sscanf(g_win_key[i], "%dx%d", &w, &h);
-        snprintf(g_win_label[i], sizeof g_win_label[i], "%d x %d  (%s)%s", w, h, aspect_name(w, h),
-                 (w == dw && h == dh) ? "  - your screen" : "");
-        k_windows[i] = g_win_key[i];
-        k_window_labels[i] = g_win_label[i];
+        snprintf(g_win_label[i], sizeof g_win_label[i], "%d x %d (%s)%s", w, h, aspect_name(w, h),
+                 (w == dw && h == dh) ? " - screen" : "");
         /* default window: the largest size that leaves room for the
          * taskbar and title bar (at most 85% of the screen height) */
         area = w * h;
@@ -124,16 +136,17 @@ static void build_windows(void)
     }
     g_win_default = best >= 0 ? best : 0;
 }
+
 static const int k_scales[] = { 1, 2, 3, 4, 6 };
-static const char *k_scale_names[] = { "1x  (640x480, original)", "2x  (1280x960)",
-                                       "3x  (1920x1440)", "4x  (2560x1920)", "6x  (3840x2880)" };
+static const char *k_scale_names[] = { "1x (640x480, original)", "2x (1280x960)",
+                                       "3x (1920x1440)", "4x (2560x1920)", "6x (3840x2880)" };
 #define N_SCALES 5
-static const char *k_aspects[] = { "4:3 (original)", "16:9 (use with widescreen)", "Stretch to window" };
+static const char *k_aspects[] = { "4:3 (original)", "16:9 (widescreen)", "Stretch to window" };
 static const char *k_aspect_keys[] = { "4:3", "16:9", "stretch" };
 static const char *k_filters[] = { "Game default", "Smooth (linear)", "Sharp (point)", "Anisotropic 16x" };
 static const char *k_filter_keys[] = { "auto", "linear", "point", "aniso" };
 
-/* Controls shown on the controller tab and the physical sources offered. */
+/* Controls shown on the controller page and the physical sources offered. */
 static const int k_pad_sources[] = {
     INPUT_SRC_NONE, INPUT_SRC_SOUTH, INPUT_SRC_EAST, INPUT_SRC_WEST, INPUT_SRC_NORTH,
     INPUT_SRC_BACK, INPUT_SRC_START, INPUT_SRC_LEFT_STICK_CLICK, INPUT_SRC_RIGHT_STICK_CLICK,
@@ -156,8 +169,8 @@ static const char *k_control_label[INPUT_CONTROL_COUNT] = {
     "Look up", "Look down", "Look left", "Look right",
 };
 
-static char g_dir[MAX_PATH];         /* the launcher's folder */
-static char g_ini[MAX_PATH + 16];
+static char g_dir[PATH_LEN];          /* the launcher's folder, no trailing separator */
+static char g_ini[PATH_LEN + 16];
 
 static void defaults(void)
 {
@@ -182,58 +195,59 @@ static int find(const char *const *list, int n, const char *v)
 {
     int i;
     for (i = 0; i < n; i++)
-        if (!_stricmp(list[i], v)) return i;
+        if (!SDL_strcasecmp(list[i], v)) return i;
     return -1;
 }
 
 static void load(void)
 {
     FILE *f = fopen(g_ini, "r");
-    char line[512], sec[64] = "";
+    char line[PATH_LEN + 64], sec[64] = "";
     defaults();
     if (!f) return;
     while (fgets(line, sizeof line, f)) {
         char *s = trim(line), *eq, *k, *v;
         int i;
         if (!*s || *s == ';' || *s == '#') continue;
-        if (*s == '[') { char *e = strchr(s, ']'); if (e) { *e = 0; strncpy(sec, s + 1, 63); } continue; }
+        if (*s == '[') { char *e = strchr(s, ']'); if (e) { *e = 0; snprintf(sec, sizeof sec, "%s", s + 1); } continue; }
         if (!(eq = strchr(s, '='))) continue;
         *eq = 0; k = trim(s); v = trim(eq + 1);
-        if (!_stricmp(sec, "display")) {
-            if (!_stricmp(k, "renderer")) S.renderer = !_stricmp(v, "cpu");
-            else if (!_stricmp(k, "fullscreen")) S.fullscreen = atoi(v) != 0;
-            else if (!_stricmp(k, "window")) {
+        if (!SDL_strcasecmp(sec, "display")) {
+            if (!SDL_strcasecmp(k, "renderer")) S.renderer = !SDL_strcasecmp(v, "cpu");
+            else if (!SDL_strcasecmp(k, "fullscreen")) S.fullscreen = atoi(v) != 0;
+            else if (!SDL_strcasecmp(k, "window")) {
                 int w, h;
-                if ((i = find(k_windows, N_WINDOWS, v)) >= 0) S.window = i;
+                for (i = 0; i < N_WINDOWS; i++) if (!SDL_strcasecmp(g_win_key[i], v)) break;
+                if (i < N_WINDOWS) S.window = i;
                 else if (sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240 && (i = add_window(w, h)) >= 0) {
-                    snprintf(g_win_label[i], sizeof g_win_label[i], "%d x %d  (%s)  - custom", w, h, aspect_name(w, h));
+                    snprintf(g_win_label[i], sizeof g_win_label[i], "%d x %d (%s) - custom", w, h, aspect_name(w, h));
                     S.window = i;
                 }
             }
-            else if (!_stricmp(k, "render_scale")) {
+            else if (!SDL_strcasecmp(k, "render_scale")) {
                 int n = atoi(v);
                 for (i = 0; i < N_SCALES; i++) if (k_scales[i] == n) S.scale = i;
             }
-            else if (!_stricmp(k, "aspect") && (i = find(k_aspect_keys, 3, v)) >= 0) S.aspect = i;
-            else if (!_stricmp(k, "vsync")) S.vsync = atoi(v) != 0;
-            else if (!_stricmp(k, "texture_filter") && (i = find(k_filter_keys, 4, v)) >= 0) S.texfilter = i;
-        } else if (!_stricmp(sec, "game")) {
-            if (!_stricmp(k, "widescreen")) S.widescreen = 0;   /* crashes the game for now */
-            else if (!_stricmp(k, "progressive")) S.progressive = atoi(v) != 0;
-            else if (!_stricmp(k, "data") && *v) strncpy(S.data, v, MAX_PATH - 1);
-        } else if (!_stricmp(sec, "audio")) {
-            if (!_stricmp(k, "enabled")) S.sound = atoi(v) != 0;
-        } else if (!_stricmp(sec, "keyboard")) {
+            else if (!SDL_strcasecmp(k, "aspect") && (i = find(k_aspect_keys, 3, v)) >= 0) S.aspect = i;
+            else if (!SDL_strcasecmp(k, "vsync")) S.vsync = atoi(v) != 0;
+            else if (!SDL_strcasecmp(k, "texture_filter") && (i = find(k_filter_keys, 4, v)) >= 0) S.texfilter = i;
+        } else if (!SDL_strcasecmp(sec, "game")) {
+            if (!SDL_strcasecmp(k, "widescreen")) S.widescreen = 0;   /* crashes the game for now */
+            else if (!SDL_strcasecmp(k, "progressive")) S.progressive = atoi(v) != 0;
+            else if (!SDL_strcasecmp(k, "data") && *v) snprintf(S.data, sizeof S.data, "%s", v);
+        } else if (!SDL_strcasecmp(sec, "audio")) {
+            if (!SDL_strcasecmp(k, "enabled")) S.sound = atoi(v) != 0;
+        } else if (!SDL_strcasecmp(sec, "keyboard")) {
             int c = xbox_InputMap_ControlFromName(k);
             if (c >= 0) xbox_InputMap_BindingsParse(&S.keys, c, v);
-        } else if (!_stricmp(sec, "controller")) {
+        } else if (!SDL_strcasecmp(sec, "controller")) {
             int c = xbox_InputMap_ControlFromName(k), src;
             if (c >= 0 && c < INPUT_PAD_CONTROL_COUNT && (src = xbox_InputMap_SourceFromName(v)) >= 0)
                 S.pad.source[c] = (uint8_t)src;
-            else if (!_stricmp(k, "deadzone_left")) S.pad.deadzone_left = (uint8_t)atoi(v);
-            else if (!_stricmp(k, "deadzone_right")) S.pad.deadzone_right = (uint8_t)atoi(v);
-            else if (!_stricmp(k, "trigger_threshold")) S.pad.trigger_threshold = (uint8_t)atoi(v);
-            else if (!_stricmp(k, "swap_sticks")) {
+            else if (!SDL_strcasecmp(k, "deadzone_left")) S.pad.deadzone_left = (uint8_t)atoi(v);
+            else if (!SDL_strcasecmp(k, "deadzone_right")) S.pad.deadzone_right = (uint8_t)atoi(v);
+            else if (!SDL_strcasecmp(k, "trigger_threshold")) S.pad.trigger_threshold = (uint8_t)atoi(v);
+            else if (!SDL_strcasecmp(k, "swap_sticks")) {
                 if (atoi(v)) { S.pad.left_stick = INPUT_STICK_RIGHT; S.pad.right_stick = INPUT_STICK_LEFT; }
             }
         }
@@ -250,7 +264,7 @@ static int save(void)
     fprintf(f, "; Evil Dead: A Fistful of Boomstick -- written by Launcher.exe\n\n");
     fprintf(f, "[display]\nrenderer = %s\nfullscreen = %d\nwindow = %s\nrender_scale = %d\n"
                "aspect = %s\nvsync = %d\ntexture_filter = %s\n\n",
-            S.renderer ? "cpu" : "gpu", S.fullscreen, k_windows[S.window], k_scales[S.scale],
+            S.renderer ? "cpu" : "gpu", S.fullscreen, g_win_key[S.window], k_scales[S.scale],
             k_aspect_keys[S.aspect], S.vsync, k_filter_keys[S.texfilter]);
     fprintf(f, "[game]\nwidescreen = %d\nprogressive = %d\ndata = %s\n\n",
             S.widescreen, S.progressive, S.data);
@@ -270,130 +284,221 @@ static int save(void)
     return 1;
 }
 
-/* ---- UI -------------------------------------------------------------------- */
+/* ---- the option rows ---------------------------------------------------------- */
 
 enum {
-    ID_TAB = 100, ID_PLAY, ID_SAVE, ID_DEFAULTS, ID_QUIT,
-    ID_RENDERER, ID_MODE, ID_WINDOW, ID_SCALE, ID_ASPECT, ID_VSYNC, ID_FILTER,
-    ID_WIDE, ID_480P, ID_SOUND, ID_DATA, ID_BROWSE,
-    ID_DZL, ID_DZR, ID_TRIG, ID_SWAP, ID_KEYS_RESET, ID_PAD_RESET,
-    ID_KEY0 = 300,      /* + control */
-    ID_PAD0 = 400,      /* + control */
+    O_RENDERER, O_MODE, O_WINDOW, O_SCALE, O_ASPECT, O_FILTER, O_VSYNC,
+    O_KEYS,
+    O_PAD, O_DZL, O_DZR, O_TRIG, O_SWAP,
+    O_WIDE, O_480P, O_SOUND, O_DATA,
 };
 
-static HWND g_main, g_tab, g_page[4], g_status;
-static HWND h_renderer, h_mode, h_window, h_scale, h_aspect, h_vsync, h_filter;
-static HWND h_wide, h_480p, h_sound, h_data;
-static HWND h_key[INPUT_CONTROL_COUNT], h_pad[INPUT_PAD_CONTROL_COUNT];
-static HWND h_dzl, h_dzr, h_trig, h_swap;
-static HFONT g_font, g_font_bold;
-static int g_dpi = 96;
-static int g_capture = -1;          /* keyboard control waiting for a key */
+static const khl_row rows_display[] = {
+    { "Renderer", "Direct3D 11 draws the game on your graphics card.\nSoftware is a slow reference renderer for testing.", KHL_ROW_CHOICE, O_RENDERER, 0 },
+    { "Display", "Fullscreen is borderless at your screen's resolution.\nIn game, Alt+Enter or F11 switches.", KHL_ROW_CHOICE, O_MODE, 0 },
+    { "Window size", "Size of the window when not fullscreen.", KHL_ROW_CHOICE, O_WINDOW, 0 },
+    { "Render resolution", "Internal resolution the game is drawn at.\nHigher is sharper and needs a faster graphics card.", KHL_ROW_CHOICE, O_SCALE, 0 },
+    { "Aspect ratio", "4:3 keeps the original shape with black bars on wide\nscreens. Stretch fills the window (wider image).", KHL_ROW_CHOICE, O_ASPECT, 0 },
+    { "Texture filtering", "Game default is the original look. Sharp shows the\ntextures as unfiltered pixels.", KHL_ROW_CHOICE, O_FILTER, 0 },
+    { "V-Sync", "No tearing. The game is held to 60 fps either way.", KHL_ROW_CHOICE, O_VSYNC, 0 },
+};
+static const khl_row rows_keys[] = {
+    { "Keyboard controls", "Choose which keys act as the Xbox controller's buttons\nand sticks. Press Enter to change them.", KHL_ROW_BINDS, O_KEYS, 0 },
+};
+static const khl_row rows_pad[] = {
+    { "Button mapping", "Choose which button on your controller drives each\nXbox button. Press Enter to change them.", KHL_ROW_BINDS, O_PAD, 1 },
+    { "Left stick deadzone", "How far the left stick moves before the game sees it.", KHL_ROW_CHOICE, O_DZL, 0 },
+    { "Right stick deadzone", "How far the right stick moves before the game sees it.", KHL_ROW_CHOICE, O_DZR, 0 },
+    { "Trigger threshold", "How far a trigger is pulled before it counts.", KHL_ROW_CHOICE, O_TRIG, 0 },
+    { "Swap sticks", "Moves with the right stick and looks with the left.", KHL_ROW_CHOICE, O_SWAP, 0 },
+};
+static const khl_row rows_game[] = {
+    { "Widescreen (16:9)", "The game's own widescreen mode. Pair it with the 16:9\naspect ratio on the Display page.", KHL_ROW_CHOICE, O_WIDE, 0 },
+    { "Progressive (480p)", "Progressive scan: the console's 480p setting.", KHL_ROW_CHOICE, O_480P, 0 },
+    { "Sound", "Music, speech and effects.", KHL_ROW_CHOICE, O_SOUND, 0 },
+    { "Game data folder", "The folder with the files from your disc (default.xbe and\nthe rest). Press Enter to choose it.", KHL_ROW_ACTION, O_DATA, 0 },
+};
+static const khl_page pages[] = {
+    { "Display", (int)(sizeof rows_display / sizeof *rows_display), rows_display },
+    { "Keyboard", (int)(sizeof rows_keys / sizeof *rows_keys), rows_keys },
+    { "Controller", (int)(sizeof rows_pad / sizeof *rows_pad), rows_pad },
+    { "Game", (int)(sizeof rows_game / sizeof *rows_game), rows_game },
+};
 
-static int D(int v) { return MulDiv(v, g_dpi, 96); }
+static int wrap_step(int v, int d, int n) { return ((v + d) % n + n) % n; }
+static int clamp_step(int v, int d, int lo, int hi) { v += d; return v < lo ? lo : v > hi ? hi : v; }
 
-/* ---- the Killers' Heaven logo (RCDATA 101: width, height, RGBA rows) ---------
- * Resampled once to the exact size it is drawn at (area average, so it stays
- * crisp at any display scaling), premultiplied, drawn with AlphaBlend. */
-static HBITMAP g_logo;
-static int g_logo_w, g_logo_h;
-
-static void logo_build(int want_w)
+static void row_value(int id, char *out, size_t n)
 {
-    HRSRC r = FindResourceA(NULL, MAKEINTRESOURCEA(101), (LPCSTR)RT_RCDATA);
-    HGLOBAL g;
-    const unsigned char *p;
-    unsigned sw, sh;
-    BITMAPINFO bi;
-    unsigned char *dst = NULL;
-    int x, y;
-    if (!r || !(g = LoadResource(NULL, r)) || !(p = (const unsigned char *)LockResource(g)))
-        return;
-    memcpy(&sw, p, 4); memcpy(&sh, p + 4, 4); p += 8;
-    g_logo_w = want_w;
-    g_logo_h = (int)((double)sh * want_w / sw + 0.5);
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = g_logo_w;
-    bi.bmiHeader.biHeight = -g_logo_h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    g_logo = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&dst, NULL, 0);
-    if (!g_logo) return;
-    for (y = 0; y < g_logo_h; y++) {
-        double y0 = (double)y * sh / g_logo_h, y1 = (double)(y + 1) * sh / g_logo_h;
-        for (x = 0; x < g_logo_w; x++) {
-            double x0 = (double)x * sw / g_logo_w, x1 = (double)(x + 1) * sw / g_logo_w;
-            double acc[4] = { 0, 0, 0, 0 }, area = 0;
-            int sy, sx;
-            for (sy = (int)y0; sy < (int)ceil(y1) && sy < (int)sh; sy++) {
-                double wy = (sy + 1 < y1 ? sy + 1 : y1) - (sy > y0 ? sy : y0);
-                for (sx = (int)x0; sx < (int)ceil(x1) && sx < (int)sw; sx++) {
-                    double wx = (sx + 1 < x1 ? sx + 1 : x1) - (sx > x0 ? sx : x0);
-                    const unsigned char *q = p + ((size_t)sy * sw + sx) * 4;
-                    double w = wx * wy, a = q[3] / 255.0;
-                    acc[0] += q[0] * a * w; acc[1] += q[1] * a * w; acc[2] += q[2] * a * w;
-                    acc[3] += q[3] * w; area += w;
-                }
-            }
-            {
-                unsigned char *o = dst + ((size_t)y * g_logo_w + x) * 4;
-                if (area <= 0) area = 1;
-                o[0] = (unsigned char)(acc[2] / area + 0.5);   /* B (premultiplied) */
-                o[1] = (unsigned char)(acc[1] / area + 0.5);   /* G */
-                o[2] = (unsigned char)(acc[0] / area + 0.5);   /* R */
-                o[3] = (unsigned char)(acc[3] / area + 0.5);   /* A */
-            }
-        }
+    switch (id) {
+    case O_RENDERER: snprintf(out, n, "%s", S.renderer ? "Software (CPU)" : "Direct3D 11 (GPU)"); break;
+    case O_MODE: snprintf(out, n, "%s", S.fullscreen ? "Fullscreen" : "Windowed"); break;
+    case O_WINDOW: snprintf(out, n, "%s", g_win_label[S.window]); break;
+    case O_SCALE: snprintf(out, n, "%s", k_scale_names[S.scale]); break;
+    case O_ASPECT: snprintf(out, n, "%s", k_aspects[S.aspect]); break;
+    case O_FILTER: snprintf(out, n, "%s", k_filters[S.texfilter]); break;
+    case O_VSYNC: snprintf(out, n, "%s", S.vsync ? "On" : "Off"); break;
+    case O_DZL: snprintf(out, n, "%d%%", S.pad.deadzone_left); break;
+    case O_DZR: snprintf(out, n, "%d%%", S.pad.deadzone_right); break;
+    case O_TRIG: snprintf(out, n, "%d%%", S.pad.trigger_threshold); break;
+    case O_SWAP: snprintf(out, n, "%s", S.pad.left_stick == INPUT_STICK_RIGHT ? "On" : "Off"); break;
+    case O_WIDE: snprintf(out, n, "%s", S.widescreen ? "On" : "Off"); break;
+    case O_480P: snprintf(out, n, "%s", S.progressive ? "On" : "Off"); break;
+    case O_SOUND: snprintf(out, n, "%s", S.sound ? "On" : "Off"); break;
+    case O_DATA: snprintf(out, n, "%s", S.data); break;
+    default: out[0] = 0;
     }
 }
 
-static void logo_paint(HDC dc, int x, int y)
+static void row_change(int id, int d)
 {
-    HDC mem;
-    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-    if (!g_logo) return;
-    mem = CreateCompatibleDC(dc);
-    SelectObject(mem, g_logo);
-    AlphaBlend(dc, x, y, g_logo_w, g_logo_h, mem, 0, 0, g_logo_w, g_logo_h, bf);
-    DeleteDC(mem);
+    switch (id) {
+    case O_RENDERER: S.renderer = !S.renderer; break;
+    case O_MODE: S.fullscreen = !S.fullscreen; break;
+    case O_WINDOW: S.window = wrap_step(S.window, d, N_WINDOWS); break;
+    case O_SCALE: S.scale = wrap_step(S.scale, d, N_SCALES); break;
+    case O_ASPECT: S.aspect = wrap_step(S.aspect, d, 3); break;
+    case O_FILTER: S.texfilter = wrap_step(S.texfilter, d, 4); break;
+    case O_VSYNC: S.vsync = !S.vsync; break;
+    case O_DZL: S.pad.deadzone_left = (uint8_t)clamp_step(S.pad.deadzone_left, d * 5, 0, 95); break;
+    case O_DZR: S.pad.deadzone_right = (uint8_t)clamp_step(S.pad.deadzone_right, d * 5, 0, 95); break;
+    case O_TRIG: S.pad.trigger_threshold = (uint8_t)clamp_step(S.pad.trigger_threshold, d * 5, 0, 95); break;
+    case O_SWAP:
+        if (S.pad.left_stick == INPUT_STICK_RIGHT) { S.pad.left_stick = INPUT_STICK_LEFT; S.pad.right_stick = INPUT_STICK_RIGHT; }
+        else { S.pad.left_stick = INPUT_STICK_RIGHT; S.pad.right_stick = INPUT_STICK_LEFT; }
+        break;
+    case O_WIDE: khl_message(KHL_NOT_YET, "Widescreen isn't working yet: the game crashes on start-up."); break;
+    case O_480P: S.progressive = !S.progressive; break;
+    case O_SOUND: S.sound = !S.sound; break;
+    }
 }
 
-static HWND mk(HWND parent, const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
+static void row_status(int id, int *lvl, const char **text)
 {
-    HWND c = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, D(x), D(y), D(w), D(h),
-                             parent, (HMENU)(INT_PTR)id, GetModuleHandleA(NULL), NULL);
-    SendMessageA(c, WM_SETFONT, (WPARAM)g_font, TRUE);
-    return c;
+    switch (id) {
+    case O_ASPECT: *lvl = KHL_WORKS; *text = "Works. 16:9 needs the game's widescreen mode, which isn't working yet."; break;
+    case O_WIDE: *lvl = KHL_NOT_YET; *text = "Not yet: the game crashes on start-up in widescreen."; break;
+    case O_480P: *lvl = KHL_PARTIAL; *text = "Partly: experimental."; break;
+    }
 }
 
-static HWND label(HWND p, const char *t, int x, int y, int w)
+#ifdef _WIN32
+static void browse(void)
 {
-    return mk(p, "STATIC", t, SS_LEFT, x, y + 3, w, 20, 0);
+    BROWSEINFOA bi;
+    char path[MAX_PATH];
+    LPITEMIDLIST id;
+    SDL_SysWMinfo wm;
+    memset(&bi, 0, sizeof bi);
+    SDL_VERSION(&wm.version);
+    if (SDL_GetWindowWMInfo(khl_window(), &wm)) bi.hwndOwner = wm.info.win.window;
+    bi.lpszTitle = "Choose the folder with the game's files (default.xbe)";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    CoInitialize(NULL);
+    if ((id = SHBrowseForFolderA(&bi)) && SHGetPathFromIDListA(id, path)) {
+        snprintf(S.data, sizeof S.data, "%s", path);
+        khl_message(KHL_WORKS, "Game data folder set. Press Save to keep it.");
+    }
+    if (id) CoTaskMemFree(id);
+}
+#endif
+
+static void row_activate(int id)
+{
+    if (id != O_DATA) return;
+#ifdef _WIN32
+    browse();
+#else
+    khl_message(KHL_WORKS, "Set data = <folder> under [game] in settings.ini.");
+#endif
 }
 
-static HWND combo(HWND p, int x, int y, int w, int id, const char *const *items, int n, int sel)
+/* ---- remap screens ---------------------------------------------------------- */
+
+/* An SDL scancode as the Windows virtual-key code the toolkit's key names use. */
+static int sdl_to_vk(SDL_Scancode s)
 {
-    HWND c = mk(p, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x, y, w, 300, id);
-    int i;
-    for (i = 0; i < n; i++) SendMessageA(c, CB_ADDSTRING, 0, (LPARAM)items[i]);
-    SendMessageA(c, CB_SETCURSEL, sel, 0);
-    return c;
+    if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) return 'A' + (s - SDL_SCANCODE_A);
+    if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9) return '1' + (s - SDL_SCANCODE_1);
+    if (s == SDL_SCANCODE_0) return '0';
+    if (s >= SDL_SCANCODE_F1 && s <= SDL_SCANCODE_F12) return XBOX_VK_F1 + (s - SDL_SCANCODE_F1);
+    if (s >= SDL_SCANCODE_KP_1 && s <= SDL_SCANCODE_KP_9) return XBOX_VK_NUMPAD0 + 1 + (s - SDL_SCANCODE_KP_1);
+    switch (s) {
+    case SDL_SCANCODE_KP_0: return XBOX_VK_NUMPAD0;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return XBOX_VK_RETURN;
+    case SDL_SCANCODE_ESCAPE: return XBOX_VK_ESCAPE;
+    case SDL_SCANCODE_BACKSPACE: return XBOX_VK_BACK;
+    case SDL_SCANCODE_TAB: return XBOX_VK_TAB;
+    case SDL_SCANCODE_SPACE: return XBOX_VK_SPACE;
+    case SDL_SCANCODE_MINUS: return XBOX_VK_OEM_MINUS;
+    case SDL_SCANCODE_EQUALS: return XBOX_VK_OEM_PLUS;
+    case SDL_SCANCODE_LEFTBRACKET: return XBOX_VK_OEM_4;
+    case SDL_SCANCODE_RIGHTBRACKET: return XBOX_VK_OEM_6;
+    case SDL_SCANCODE_BACKSLASH: return XBOX_VK_OEM_5;
+    case SDL_SCANCODE_SEMICOLON: return XBOX_VK_OEM_1;
+    case SDL_SCANCODE_APOSTROPHE: return XBOX_VK_OEM_7;
+    case SDL_SCANCODE_GRAVE: return XBOX_VK_OEM_3;
+    case SDL_SCANCODE_COMMA: return XBOX_VK_OEM_COMMA;
+    case SDL_SCANCODE_PERIOD: return XBOX_VK_OEM_PERIOD;
+    case SDL_SCANCODE_SLASH: return XBOX_VK_OEM_2;
+    case SDL_SCANCODE_CAPSLOCK: return XBOX_VK_CAPITAL;
+    case SDL_SCANCODE_PAUSE: return XBOX_VK_PAUSE;
+    case SDL_SCANCODE_INSERT: return XBOX_VK_INSERT;
+    case SDL_SCANCODE_HOME: return XBOX_VK_HOME;
+    case SDL_SCANCODE_PAGEUP: return XBOX_VK_PRIOR;
+    case SDL_SCANCODE_DELETE: return XBOX_VK_DELETE;
+    case SDL_SCANCODE_END: return XBOX_VK_END;
+    case SDL_SCANCODE_PAGEDOWN: return XBOX_VK_NEXT;
+    case SDL_SCANCODE_RIGHT: return XBOX_VK_RIGHT;
+    case SDL_SCANCODE_LEFT: return XBOX_VK_LEFT;
+    case SDL_SCANCODE_DOWN: return XBOX_VK_DOWN;
+    case SDL_SCANCODE_UP: return XBOX_VK_UP;
+    case SDL_SCANCODE_KP_DIVIDE: return XBOX_VK_DIVIDE;
+    case SDL_SCANCODE_KP_MULTIPLY: return XBOX_VK_MULTIPLY;
+    case SDL_SCANCODE_KP_MINUS: return XBOX_VK_SUBTRACT;
+    case SDL_SCANCODE_KP_PLUS: return XBOX_VK_ADD;
+    case SDL_SCANCODE_KP_PERIOD: return XBOX_VK_DECIMAL;
+    case SDL_SCANCODE_LCTRL: return XBOX_VK_LCONTROL;
+    case SDL_SCANCODE_LSHIFT: return XBOX_VK_LSHIFT;
+    case SDL_SCANCODE_LALT: return XBOX_VK_LMENU;
+    case SDL_SCANCODE_RCTRL: return XBOX_VK_RCONTROL;
+    case SDL_SCANCODE_RSHIFT: return XBOX_VK_RSHIFT;
+    case SDL_SCANCODE_RALT: return XBOX_VK_RMENU;
+    default: return 0;
+    }
 }
 
-static HWND check(HWND p, const char *t, int x, int y, int w, int id, int on)
-{
-    HWND c = mk(p, "BUTTON", t, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, 22, id);
-    SendMessageA(c, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
-    return c;
-}
-
-static void key_text(int c)
+static const char *key_label(int i) { return k_control_label[i]; }
+static void key_value(int i, char *out, size_t n)
 {
     char buf[128];
-    const char *t = xbox_InputMap_BindingsFormat(&S.keys, c, buf, sizeof buf);
-    SetWindowTextA(h_key[c], (t && *t) ? t : "(none)");
+    const char *t = xbox_InputMap_BindingsFormat(&S.keys, i, buf, sizeof buf);
+    char *p;
+    snprintf(out, n, "%s", (t && *t) ? t : "(none)");
+    for (p = out; *p; p++)                      /* "up, numpad8" -> "Up, Numpad8" */
+        if ((p == out || p[-1] == ' ') && *p >= 'a' && *p <= 'z' && strcmp(out, "(none)")) *p = (char)(*p - 32);
 }
+
+/* The pressed key becomes this control's only key. A key already used by
+ * another control swaps: that control gets this one's old first key. */
+static int key_set(int i, const SDL_Event *e)
+{
+    int vk = sdl_to_vk(e->key.keysym.scancode), c, k, old;
+    if (!vk || !xbox_InputMap_KeyName(vk)) return -1;
+    old = S.keys.count[i] ? S.keys.key[i][0] : 0;
+    for (c = 0; c < INPUT_CONTROL_COUNT; c++) {
+        if (c == i) continue;
+        for (k = 0; k < S.keys.count[c]; k++) if (S.keys.key[c][k] == vk) {
+            if (old && old != vk) S.keys.key[c][k] = (uint8_t)old;
+            else { memmove(&S.keys.key[c][k], &S.keys.key[c][k + 1], (size_t)(S.keys.count[c] - k - 1)); S.keys.count[c]--; k--; }
+        }
+    }
+    S.keys.key[i][0] = (uint8_t)vk;
+    S.keys.count[i] = 1;
+    return 1;
+}
+static void key_clear(int i) { S.keys.count[i] = 0; }
+static void key_reset(void) { xbox_InputKeyboardBindings(&S.keys); }
 
 static int src_index(int src)
 {
@@ -401,383 +506,162 @@ static int src_index(int src)
     for (i = 0; i < N_PAD_SOURCES; i++) if (k_pad_sources[i] == src) return i;
     return 0;
 }
-
-static void set_num(HWND h, int v) { char b[16]; sprintf(b, "%d", v); SetWindowTextA(h, b); }
-static int get_num(HWND h, int lo, int hi)
+static const char *pad_label(int i) { return k_control_label[i]; }
+static void pad_value(int i, char *out, size_t n) { snprintf(out, n, "%s", k_source_label[src_index(S.pad.source[i])]); }
+static int pad_set(int i, const SDL_Event *e)
 {
-    char b[16]; int v;
-    GetWindowTextA(h, b, sizeof b); v = atoi(b);
-    return v < lo ? lo : v > hi ? hi : v;
+    int src = -1;
+    if (e->type == SDL_CONTROLLERBUTTONDOWN) {
+        int b = e->cbutton.button;
+        if (b <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT) src = INPUT_SRC_SOUTH + b;   /* same order as SDL's buttons */
+    } else if (e->type == SDL_CONTROLLERAXISMOTION && e->caxis.value > 0) {
+        if (e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) src = INPUT_SRC_LEFT_TRIGGER;
+        else if (e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) src = INPUT_SRC_RIGHT_TRIGGER;
+        else return 0;                   /* a stick: keep waiting */
+    } else return 0;
+    if (src < 0 || src == INPUT_SRC_GUIDE) return -1;
+    S.pad.source[i] = (uint8_t)src;
+    return 1;
 }
-
-static void refresh(void)
+static void pad_change(int i, int d) { S.pad.source[i] = (uint8_t)k_pad_sources[wrap_step(src_index(S.pad.source[i]), d, N_PAD_SOURCES)]; }
+static void pad_clear(int i) { S.pad.source[i] = INPUT_SRC_NONE; }
+static void pad_reset(void)
 {
+    InputPadMap d;
     int c;
-    SendMessageA(h_renderer, CB_SETCURSEL, S.renderer, 0);
-    SendMessageA(h_mode, CB_SETCURSEL, S.fullscreen, 0);
-    SendMessageA(h_window, CB_SETCURSEL, S.window, 0);
-    SendMessageA(h_scale, CB_SETCURSEL, S.scale, 0);
-    SendMessageA(h_aspect, CB_SETCURSEL, S.aspect, 0);
-    SendMessageA(h_filter, CB_SETCURSEL, S.texfilter, 0);
-    SendMessageA(h_vsync, BM_SETCHECK, S.vsync, 0);
-    SendMessageA(h_wide, BM_SETCHECK, S.widescreen, 0);
-    SendMessageA(h_480p, BM_SETCHECK, S.progressive, 0);
-    SendMessageA(h_sound, BM_SETCHECK, S.sound, 0);
-    SetWindowTextA(h_data, S.data);
-    for (c = 0; c < INPUT_CONTROL_COUNT; c++) key_text(c);
-    for (c = 0; c < INPUT_PAD_CONTROL_COUNT; c++)
-        SendMessageA(h_pad[c], CB_SETCURSEL, src_index(S.pad.source[c]), 0);
-    set_num(h_dzl, S.pad.deadzone_left); set_num(h_dzr, S.pad.deadzone_right);
-    set_num(h_trig, S.pad.trigger_threshold);
-    SendMessageA(h_swap, BM_SETCHECK, S.pad.left_stick == INPUT_STICK_RIGHT, 0);
+    xbox_InputMap_PadMapDefaults(&d);
+    for (c = 0; c < INPUT_PAD_CONTROL_COUNT; c++) S.pad.source[c] = d.source[c];
 }
 
-static void collect(void)
+static const khl_binds binds[] = {
+    { "Keyboard controls", "Enter: change the key. A key already in use swaps with this one.\nSave on the Options screen to keep changes.",
+      KHL_CAPTURE_KEY, INPUT_CONTROL_COUNT, key_label, key_value, key_set, NULL, key_clear, key_reset },
+    { "Controller buttons", "Enter, then press the button on your controller. Left / right\nalso picks one. Save on the Options screen to keep changes.",
+      KHL_CAPTURE_PAD, INPUT_PAD_CONTROL_COUNT, pad_label, pad_value, pad_set, pad_change, pad_clear, pad_reset },
+};
+
+/* ---- extras ----------------------------------------------------------------- */
+
+static char *g_readme;
+static const char *readme_text(void)
 {
-    int c;
-    S.renderer = (int)SendMessageA(h_renderer, CB_GETCURSEL, 0, 0);
-    S.fullscreen = (int)SendMessageA(h_mode, CB_GETCURSEL, 0, 0);
-    S.window = (int)SendMessageA(h_window, CB_GETCURSEL, 0, 0);
-    S.scale = (int)SendMessageA(h_scale, CB_GETCURSEL, 0, 0);
-    S.aspect = (int)SendMessageA(h_aspect, CB_GETCURSEL, 0, 0);
-    S.texfilter = (int)SendMessageA(h_filter, CB_GETCURSEL, 0, 0);
-    S.vsync = SendMessageA(h_vsync, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    S.widescreen = SendMessageA(h_wide, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    S.progressive = SendMessageA(h_480p, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    S.sound = SendMessageA(h_sound, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    GetWindowTextA(h_data, S.data, MAX_PATH);
-    for (c = 0; c < INPUT_PAD_CONTROL_COUNT; c++) {
-        int i = (int)SendMessageA(h_pad[c], CB_GETCURSEL, 0, 0);
-        S.pad.source[c] = (uint8_t)k_pad_sources[i < 0 ? 0 : i];
+    char p[PATH_LEN + 16];
+    FILE *f;
+    long n;
+    if (g_readme) return g_readme;
+    snprintf(p, sizeof p, "%s" SEP "README.txt", g_dir);
+    if (!(f = fopen(p, "rb"))) return NULL;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n > 0 && n < (1 << 20) && (g_readme = malloc((size_t)n + 1))) {
+        n = (long)fread(g_readme, 1, (size_t)n, f);
+        g_readme[n] = 0;
     }
-    S.pad.deadzone_left = (uint8_t)get_num(h_dzl, 0, 95);
-    S.pad.deadzone_right = (uint8_t)get_num(h_dzr, 0, 95);
-    S.pad.trigger_threshold = (uint8_t)get_num(h_trig, 0, 95);
-    if (SendMessageA(h_swap, BM_GETCHECK, 0, 0) == BST_CHECKED) {
-        S.pad.left_stick = INPUT_STICK_RIGHT; S.pad.right_stick = INPUT_STICK_LEFT;
-    } else {
-        S.pad.left_stick = INPUT_STICK_LEFT; S.pad.right_stick = INPUT_STICK_RIGHT;
-    }
+    fclose(f);
+    return g_readme;
 }
 
-static void status(const char *t) { SetWindowTextA(g_status, t); }
+static const khl_extra extras[] = {
+    { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text },
+};
 
-static void show_page(int i)
-{
-    int k;
-    for (k = 0; k < 4; k++) ShowWindow(g_page[k], k == i ? SW_SHOW : SW_HIDE);
-}
+static const char *about_text =
+    "Evil Dead: A Fistful of Boomstick (Xbox, 2003) by VIS Entertainment and THQ, "
+    "running natively on this computer through static recompilation: the game's own "
+    "x86 machine code is translated to C ahead of time and runs on an emulation of "
+    "the Xbox's graphics, sound and controller hardware.\n\n"
+    "Version " FOB_VERSION_STR ". " FOB_COPYRIGHT ".\n\n"
+    "All game content is read from your own disc; none is included.\n\n"
+    "Built on xboxrecomp (MIT; the APU and NV2A register code is LGPL-2.1, from xemu). "
+    "Font: Courier Prime (SIL Open Font License). Libraries: SDL2 and stb_truetype.\n\n"
+    "Evil Dead and its related characters are trademarks of their respective owners. "
+    "This port is not affiliated with or endorsed by them.";
 
-static LRESULT CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
-{
-    if (m == WM_COMMAND || m == WM_NOTIFY)
-        return SendMessageA(g_main, m, w, l);
-    if (m == WM_CTLCOLORSTATIC || m == WM_CTLCOLORBTN) {
-        SetBkMode((HDC)w, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
-    }
-    return DefWindowProcA(h, m, w, l);
-}
-
-static void build_pages(HWND parent, int x0, int y0, int w, int h)
-{
-    WNDCLASSA wc;
-    int i, c;
-    memset(&wc, 0, sizeof wc);
-    wc.lpfnWndProc = page_proc;
-    wc.hInstance = GetModuleHandleA(NULL);
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-    wc.lpszClassName = "FobPage";
-    RegisterClassA(&wc);
-    for (i = 0; i < 4; i++)
-        g_page[i] = CreateWindowExA(WS_EX_CONTROLPARENT, "FobPage", "", WS_CHILD | (i ? 0 : WS_VISIBLE),
-                                    D(x0), D(y0), D(w), D(h), parent, NULL, wc.hInstance, NULL);
-
-    /* Display */
-    {
-        HWND p = g_page[0];
-        static const char *rend[] = { "Direct3D 11 (GPU, recommended)", "Software (CPU, slow reference)" };
-        static const char *modes[] = { "Windowed", "Fullscreen (borderless)" };
-        int y = 16;
-        label(p, "Renderer", 16, y, 170); h_renderer = combo(p, 190, y, 330, ID_RENDERER, rend, 2, 0); y += 36;
-        label(p, "Display mode", 16, y, 170); h_mode = combo(p, 190, y, 330, ID_MODE, modes, 2, 0); y += 36;
-        label(p, "Window size", 16, y, 170); h_window = combo(p, 190, y, 330, ID_WINDOW, k_window_labels, N_WINDOWS, S.window); y += 36;
-        label(p, "Render resolution", 16, y, 170); h_scale = combo(p, 190, y, 330, ID_SCALE, k_scale_names, N_SCALES, 1); y += 36;
-        label(p, "Aspect ratio", 16, y, 170); h_aspect = combo(p, 190, y, 330, ID_ASPECT, k_aspects, 3, 0); y += 36;
-        label(p, "Texture filtering", 16, y, 170); h_filter = combo(p, 190, y, 330, ID_FILTER, k_filters, 4, 0); y += 40;
-        h_vsync = check(p, "V-Sync (no tearing; the game is held to 60 fps either way)", 16, y, 520, ID_VSYNC, 1); y += 40;
-        mk(p, "STATIC", "In game: Alt+Enter or F11 switches between window and fullscreen.",
-           SS_LEFT, 16, y, 520, 20, 0);
-    }
-    /* Keyboard */
-    {
-        HWND p = g_page[1];
-        for (c = 0; c < INPUT_CONTROL_COUNT; c++) {
-            int col = c < 12 ? 0 : 1, row = c % 12;
-            int x = 16 + col * 280, y = 12 + row * 30;
-            label(p, k_control_label[c], x, y, 110);
-            h_key[c] = mk(p, "BUTTON", "", BS_PUSHBUTTON | WS_TABSTOP, x + 112, y, 150, 26, ID_KEY0 + c);
-        }
-        mk(p, "STATIC", "Click a control, then press its key. Esc cancels, Delete clears.",
-           SS_LEFT, 16, 382, 420, 20, 0);
-        mk(p, "BUTTON", "Reset keys", BS_PUSHBUTTON | WS_TABSTOP, 448, 376, 110, 28, ID_KEYS_RESET);
-    }
-    /* Controller */
-    {
-        HWND p = g_page[2];
-        for (c = 0; c < INPUT_PAD_CONTROL_COUNT; c++) {
-            int col = c < 8 ? 0 : 1, row = c % 8;
-            int x = 16 + col * 280, y = 12 + row * 32;
-            label(p, k_control_label[c], x, y, 110);
-            h_pad[c] = combo(p, x + 112, y, 150, ID_PAD0 + c, k_source_label, N_PAD_SOURCES, 0);
-        }
-        {
-            int y = 12 + 8 * 32 + 8;
-            label(p, "Left stick deadzone %", 16, y, 170);  h_dzl = mk(p, "EDIT", "", WS_BORDER | ES_NUMBER | WS_TABSTOP, 190, y, 60, 24, ID_DZL);
-            label(p, "Right stick deadzone %", 296, y, 170); h_dzr = mk(p, "EDIT", "", WS_BORDER | ES_NUMBER | WS_TABSTOP, 470, y, 60, 24, ID_DZR);
-            y += 34;
-            label(p, "Trigger threshold %", 16, y, 170); h_trig = mk(p, "EDIT", "", WS_BORDER | ES_NUMBER | WS_TABSTOP, 190, y, 60, 24, ID_TRIG);
-            h_swap = check(p, "Swap left and right sticks", 296, y, 240, ID_SWAP, 0);
-            y += 40;
-            mk(p, "STATIC", "Pick which controller button drives each Xbox button.",
-               SS_LEFT, 16, y + 6, 400, 20, 0);
-            mk(p, "BUTTON", "Reset controller", BS_PUSHBUTTON | WS_TABSTOP, 430, y, 128, 28, ID_PAD_RESET);
-        }
-    }
-    /* Game */
-    {
-        HWND p = g_page[3];
-        int y = 16;
-        h_wide = check(p, "Widescreen (16:9) -- not working yet: the game crashes on start-up", 16, y, 540, ID_WIDE, 0); EnableWindow(h_wide, FALSE); y += 26;
-        mk(p, "STATIC", "    Pair it with the 16:9 aspect ratio on the Display tab. Experimental.", SS_LEFT, 16, y, 540, 20, 0); y += 34;
-        h_480p = check(p, "Progressive scan (480p) -- the console setting; experimental", 16, y, 540, ID_480P, 0); y += 34;
-        h_sound = check(p, "Sound", 16, y, 540, ID_SOUND, 1); y += 44;
-        label(p, "Game data folder", 16, y, 170);
-        h_data = mk(p, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 190, y, 260, 24, ID_DATA);
-        mk(p, "BUTTON", "Browse...", BS_PUSHBUTTON | WS_TABSTOP, 458, y - 1, 100, 26, ID_BROWSE); y += 32;
-        mk(p, "STATIC", "The folder holding the files from your disc (default.xbe and the rest).",
-           SS_LEFT, 16, y, 540, 20, 0); y += 40;
-        mk(p, "STATIC", FOB_COPYRIGHT ".  Version " FOB_VERSION_STR ".", SS_LEFT, 16, y, 540, 20, 0); y += 24;
-        mk(p, "STATIC", "Uses your own copy of the game; no game data is included. Built on xboxrecomp"
-                        " (MIT; APU and NV2A register code LGPL-2.1, from xemu).", SS_LEFT, 16, y, 540, 40, 0);
-    }
-}
-
-static void browse(void)
-{
-    BROWSEINFOA bi;
-    char path[MAX_PATH];
-    LPITEMIDLIST id;
-    memset(&bi, 0, sizeof bi);
-    bi.hwndOwner = g_main;
-    bi.lpszTitle = "Choose the folder with the game's files (default.xbe)";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    if ((id = SHBrowseForFolderA(&bi)) && SHGetPathFromIDListA(id, path))
-        SetWindowTextA(h_data, path);
-}
+/* ---- play ------------------------------------------------------------------- */
 
 static int data_ok(void)
 {
-    char p[MAX_PATH * 2];
-    if (S.data[0] && (S.data[1] == ':' || S.data[0] == '\\'))
-        snprintf(p, sizeof p, "%s\\default.xbe", S.data);
-    else
-        snprintf(p, sizeof p, "%s\\%s\\default.xbe", g_dir, S.data);
-    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+    char p[PATH_LEN * 2 + 32];
+    FILE *f;
+    int abs = S.data[0] == '/' || S.data[0] == '\\' || (S.data[0] && S.data[1] == ':');
+    if (abs) snprintf(p, sizeof p, "%s" SEP "default.xbe", S.data);
+    else snprintf(p, sizeof p, "%s" SEP "%s" SEP "default.xbe", g_dir, S.data);
+    if (!(f = fopen(p, "rb"))) return 0;
+    fclose(f);
+    return 1;
 }
 
-static void play(void)
+static int play(void)
 {
-    char exe[MAX_PATH + 64], log[MAX_PATH + 16];
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
-    HANDLE hlog;
-
-    collect();
-    if (!save()) { MessageBoxA(g_main, "Could not write settings.ini.", TITLE, MB_ICONERROR); return; }
     if (!data_ok()) {
-        MessageBoxA(g_main, "The game data folder (Game tab) does not contain default.xbe.\n"
-                            "Point it at the folder with the files from your disc.", TITLE, MB_ICONWARNING);
-        return;
-    }
-    snprintf(exe, sizeof exe, "%s\\" GAME_EXE, g_dir);
-    snprintf(log, sizeof log, "%s\\log.txt", g_dir);
-    hlog = CreateFileA(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = hlog; si.hStdError = hlog;
-    if (!CreateProcessA(exe, NULL, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi)) {
-        MessageBoxA(g_main, "Could not start " GAME_EXE " (it should be next to Launcher.exe).", TITLE, MB_ICONERROR);
-        if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
-        return;
-    }
-    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-    if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
-    PostQuitMessage(0);
-}
-
-static void finish_capture(int vk)
-{
-    int c = g_capture;
-    g_capture = -1;
-    if (c < 0) return;
-    if (vk == VK_DELETE) {
-        xbox_InputMap_BindingsParse(&S.keys, c, "none");
-    } else if (vk && vk != VK_ESCAPE) {
-        const char *n = xbox_InputMap_KeyName(vk);
-        if (n) xbox_InputMap_BindingsParse(&S.keys, c, n);
-        else { status("That key cannot be bound."); }
-    }
-    key_text(c);
-    status("");
-}
-
-static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l)
-{
-    switch (m) {
-    case WM_NOTIFY:
-        if (((NMHDR *)l)->idFrom == ID_TAB && ((NMHDR *)l)->code == TCN_SELCHANGE)
-            show_page(TabCtrl_GetCurSel(g_tab));
-        return 0;
-    case WM_COMMAND: {
-        int id = LOWORD(w);
-        if (id >= ID_KEY0 && id < ID_KEY0 + INPUT_CONTROL_COUNT && HIWORD(w) == BN_CLICKED) {
-            if (g_capture >= 0) key_text(g_capture);
-            g_capture = id - ID_KEY0;
-            SetWindowTextA(h_key[g_capture], "Press a key...");
-            status("Press the key for this control. Esc cancels, Delete clears it.");
-            return 0;
-        }
-        switch (id) {
-        case ID_PLAY: play(); return 0;
-        case ID_SAVE: collect(); status(save() ? "Settings saved." : "Could not write settings.ini."); return 0;
-        case ID_DEFAULTS: defaults(); refresh(); status("Defaults restored (not saved yet)."); return 0;
-        case ID_QUIT: PostQuitMessage(0); return 0;
-        case ID_BROWSE: browse(); return 0;
-        case ID_KEYS_RESET: collect(); xbox_InputKeyboardBindings(&S.keys); refresh(); return 0;
-        case ID_PAD_RESET: collect(); xbox_InputMap_PadMapDefaults(&S.pad); refresh(); return 0;
-        case ID_WIDE:
-            if (HIWORD(w) == BN_CLICKED && SendMessageA(h_wide, BM_GETCHECK, 0, 0) == BST_CHECKED
-                    && SendMessageA(h_aspect, CB_GETCURSEL, 0, 0) == 0) {
-                SendMessageA(h_aspect, CB_SETCURSEL, 1, 0);
-                status("Aspect ratio set to 16:9 to match.");
-            }
-            return 0;
-        }
+        khl_message(KHL_NOT_YET, "No default.xbe in the game data folder (Options, Game).");
         return 0;
     }
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        RECT rc;
-        GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_WINDOW));
-        logo_paint(dc, (rc.right - g_logo_w) / 2, D(18));
-        EndPaint(h, &ps);
-        return 0;
-    }
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_CTLCOLORSTATIC:
-        SetBkMode((HDC)w, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
-    case WM_CLOSE:
-        PostQuitMessage(0);
-        return 0;
-    }
-    return DefWindowProcA(h, m, w, l);
-}
-
-int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
-{
-    WNDCLASSA wc;
-    INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_TAB_CLASSES | ICC_STANDARD_CLASSES };
-    RECT r;
-    MSG msg;
-    char *slash;
-    HWND title;
-    (void)prev; (void)cmd;
-
-    {   /* crisp on high-DPI screens */
-        typedef BOOL (WINAPI *dpi_fn)(void);
-        dpi_fn f = (dpi_fn)(void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
-        HDC dc;
-        if (f) f();
-        dc = GetDC(NULL); g_dpi = GetDeviceCaps(dc, LOGPIXELSY); ReleaseDC(NULL, dc);
-    }
-    InitCommonControlsEx(&icc);
-    GetModuleFileNameA(NULL, g_dir, MAX_PATH);
-    if ((slash = strrchr(g_dir, '\\'))) *slash = 0;
-    snprintf(g_ini, sizeof g_ini, "%s\\settings.ini", g_dir);
-    build_windows();
-    load();
-
-    g_font = CreateFontA(-D(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-    g_font_bold = CreateFontA(-D(22), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-
-    memset(&wc, 0, sizeof wc);
-    wc.lpfnWndProc = main_proc;
-    wc.hInstance = inst;
-    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1));
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-    wc.lpszClassName = "FobLauncher";
-    RegisterClassA(&wc);
-    r.left = 0; r.top = 0; r.right = D(600); r.bottom = D(670);
-    AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    g_main = CreateWindowExA(WS_EX_CONTROLPARENT, "FobLauncher", TITLE,
-                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
-                             NULL, NULL, inst, NULL);
-    logo_build(D(380));
-    title = mk(g_main, "STATIC", TITLE, SS_CENTER, 20, 108, 560, 30, 0);
-    SendMessageA(title, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
-    mk(g_main, "STATIC", "Native port of the Xbox version  -  a Killers' Heaven project",
-       SS_CENTER, 20, 138, 560, 20, 0);
-
-    g_tab = mk(g_main, WC_TABCONTROLA, "", WS_CLIPSIBLINGS | WS_TABSTOP, 12, 168, 576, 430, ID_TAB);
+#ifdef _WIN32
     {
-        static const char *names[] = { "Display", "Keyboard", "Controller", "Game" };
-        TCITEMA it;
-        int i;
-        memset(&it, 0, sizeof it);
-        it.mask = TCIF_TEXT;
-        for (i = 0; i < 4; i++) { it.pszText = (char *)names[i]; TabCtrl_InsertItem(g_tab, i, &it); }
+        char exe[PATH_LEN + 64], log[PATH_LEN + 16];
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+        HANDLE hlog;
+        snprintf(exe, sizeof exe, "%s\\" GAME_EXE, g_dir);
+        snprintf(log, sizeof log, "%s\\log.txt", g_dir);
+        hlog = CreateFileA(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = hlog; si.hStdError = hlog;
+        if (!CreateProcessA(exe, NULL, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi)) {
+            if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
+            khl_message(KHL_NOT_YET, "Could not start " GAME_EXE " (it goes next to Launcher.exe).");
+            return 0;
+        }
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
     }
-    build_pages(g_main, 16, 196, 568, 398);
-    g_status = mk(g_main, "STATIC", "", SS_LEFT, 20, 616, 236, 40, 0);
-    mk(g_main, "BUTTON", "Defaults", BS_PUSHBUTTON | WS_TABSTOP, 262, 612, 74, 32, ID_DEFAULTS);
-    mk(g_main, "BUTTON", "Save", BS_PUSHBUTTON | WS_TABSTOP, 342, 612, 74, 32, ID_SAVE);
-    mk(g_main, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 422, 612, 74, 32, ID_QUIT);
-    mk(g_main, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 502, 612, 86, 32, ID_PLAY);
-    refresh();
-    {   /* FOB_LAUNCHER_TAB=n opens on a tab (screenshots in tests). */
-        const char *t = getenv("FOB_LAUNCHER_TAB");
-        if (t && *t >= '0' && *t <= '3') { TabCtrl_SetCurSel(g_tab, *t - '0'); show_page(*t - '0'); }
-    }
-    ShowWindow(g_main, show);
-    UpdateWindow(g_main);
+#else
+    fprintf(stderr, "[launcher] would start %s" SEP "%s\n", g_dir, GAME_EXE);
+#endif
+    return 1;
+}
 
-    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
-        if (g_capture >= 0 && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
-            int vk = (int)msg.wParam;
-            /* Shift, Ctrl and Alt as their left/right halves. */
-            if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) {
-                int side = 0;
-                extern int xbox_InputWin32SideVk(int vk, uint32_t lparam);
-                side = xbox_InputWin32SideVk(vk, (uint32_t)msg.lParam);
-                if (side) vk = side;
-            }
-            finish_capture(vk);
-            continue;
-        }
-        if (!IsDialogMessageA(g_main, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageA(&msg);
-        }
+static const khl_game game = {
+    TITLE, "EVIL DEAD", "A Fistful of Boomstick",
+    FOB_COPYRIGHT " - version " FOB_VERSION_STR,
+    NULL,  /* about: set in main (string literal concatenation above) */
+    (int)(sizeof pages / sizeof *pages), pages,
+    (int)(sizeof binds / sizeof *binds), binds,
+    (int)(sizeof extras / sizeof *extras), extras,
+    row_value, row_change, row_activate, row_status,
+    load, save, defaults, play,
+    NULL,
+};
+
+int main(int argc, char **argv)
+{
+    khl_game g = game;
+    char *base;
+    size_t l;
+    (void)argc; (void)argv;
+#ifdef _WIN32
+    SetProcessDPIAware();
+#endif
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+        fprintf(stderr, "[launcher] SDL: %s\n", SDL_GetError());
+        return 1;
     }
+    base = SDL_GetBasePath();
+    snprintf(g_dir, sizeof g_dir, "%s", base ? base : ".");
+    if (base) SDL_free(base);
+    l = strlen(g_dir);
+    if (l > 1 && (g_dir[l - 1] == '/' || g_dir[l - 1] == '\\')) g_dir[l - 1] = 0;
+    if (getenv("FOB_LAUNCHER_DIR")) snprintf(g_dir, sizeof g_dir, "%s", getenv("FOB_LAUNCHER_DIR"));   /* tests */
+    snprintf(g_ini, sizeof g_ini, "%s" SEP "settings.ini", g_dir);
+    build_windows();
+    g.about = about_text;
+    khl_run(&g);
+    free(g_readme);
+    SDL_Quit();
     return 0;
 }
