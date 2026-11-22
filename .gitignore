@@ -53,3 +53,6 @@ build-win/
 *.log
 *.rej
 settings.ini
+
+# xboxrecomp checkout (cloned per README.md)
+/xboxrecomp

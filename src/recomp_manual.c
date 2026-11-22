@@ -87,13 +87,10 @@ typedef void (*recomp_func_t)(void);
  */
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
-    /*
-     * TODO: Add your overrides here. Examples:
-     *
-     * if (xbox_va == 0x00012345) return traced_sub_00012345;
-     * if (xbox_va == 0x00067890) return stub_00067890;
-     * if (xbox_va == 0x000ABCDE) return fixed_sub_000ABCDE;
-     */
+    /* No whole-function overrides are needed at present. The title's fixes
+     * are entry hooks (sub_X_enter, further down this file), which the
+     * generated code calls itself, so they never go through this lookup.
+     * Add one as, e.g., if (xbox_va == 0x00012345) return fixed_sub_00012345; */
 
     (void)xbox_va;
     return (recomp_func_t)0;

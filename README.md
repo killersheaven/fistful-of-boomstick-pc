@@ -6,14 +6,18 @@ This is a static recompilation of the Xbox version (2003; USA/Europe, NTSC 60 Hz
 It uses [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) v0.18.0 (commit 37b61d5) plus the patch in `patches/`.
 No game data is included; you need your own disc.
 
-## Status (v0.2.0, 2026-11-21)
+## Status (v0.3.1, 2026-11-22)
 - The game boots through the logos, movies and menus into gameplay with sound and input.
 - The Direct3D 11 renderer runs at a locked 60 fps.
   - It ports the NV2A register combiners to an HLSL uber-shader.
   - It caches textures by hash and supports render-to-texture.
+  - Combiner shaders are specialised per setup (v0.3.0).
 - The CPU rasteriser from the toolkit is still available (`renderer = cpu`).
 - The Win32 launcher sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
   Its settings go to `settings.ini`.
+  The widescreen option is disabled for now: the game crashes at start-up with it (v0.3.1).
+- A Killers' Heaven splash screen shows at start-up.
+- Troubleshooting switches go in an optional `debug.ini`, which is read before `settings.ini` and wins over it.
 - Planned: PS2 version support.
 
 ## Layout
@@ -25,6 +29,9 @@ No game data is included; you need your own disc.
 - `src/recomp_manual.c`: title hooks. D3D_BlockOnTime uses the GPU semaphore.
 - `src/gpu/fob_d3d11.cpp`: the Direct3D 11 backend for the NV2A pushbuffer executor.
 - `src/launcher/`: the launcher. `logo.rgba` is generated from `assets/killers-heaven-logo.png`.
+- `src/version.h`: the version and credit strings used by the exes and their resources.
+- `tools/make_splash.py`: builds `src/gpu/splash.rgba`, the start-up splash.
+- `mingw-toolchain.cmake`: the llvm-mingw cross toolchain file.
 - `patches/xboxrecomp-fob.patch`: changes to the toolkit:
   - the backend `draw_ex` and `present` hooks
   - x86-64 trapped MMIO for the APU, AC'97 and OHCI
@@ -34,13 +41,28 @@ No game data is included; you need your own disc.
   - the wall-clock fps counter
 
 ## Build (Windows exes, cross-compiled with llvm-mingw)
+You need CMake 3.20+, Ninja or Make, Python 3, Git and
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (UCRT build).
+Run these from the repository root:
 ```
 git clone https://github.com/sp00nznet/xboxrecomp && (cd xboxrecomp && git checkout 37b61d5 && git apply ../patches/xboxrecomp-fob.patch)
 XBE=/path/to/default.xbe ./regen.sh          # lift the XBE into src/recomp/gen
-cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DXBOXRECOMP_DIR=$PWD/xboxrecomp
+cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DLLVM_MINGW=/path/to/llvm-mingw
 cmake --build build-win -j
 ```
 Put `Launcher.exe` and `fistful_of_boomstick.exe` next to a `game/` folder that holds the disc files.
+After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one step.
+
+### Paths
+Nothing in the build points at a fixed location. These settings choose the paths:
+
+| Setting | Used by | Default |
+| --- | --- | --- |
+| `XBOXRECOMP_DIR` (CMake) or `XBOXRECOMP` (env) | CMake, `regen.sh` | `./xboxrecomp` |
+| `LLVM_MINGW` (CMake or env) | `mingw-toolchain.cmake` | the `x86_64-w64-mingw32-*` tools on `PATH` |
+| `XBE` (env) | `regen.sh` | `./game/default.xbe` |
+| `BUILD_DIR` (env) | `regen.sh` | `./build-win` (skipped if not configured) |
+| `JOBS`, `PYTHON` (env) | `regen.sh` | `2`, `python3` |
 
 ## Credits
 Killers' Heaven: project and PC port.
