@@ -153,6 +153,12 @@ cmake --build build-win -j16                   # -> Launcher.exe, fistful_of_boo
 8. **Widescreen** (`RECOMP_VIDEO_WIDESCREEN`) crashes at the first `FONTS.XMF` read. The game probably loads different assets in 16:9; not investigated.
 9. **Earlier bring-up** (see the Technical Notes doc): case-insensitive paths, TITLE_KEVENTS, the D3D_BlockOnTime semaphore hook, APU and USB traps on x86-64, `xbox_OhciInit`, oPos w = 1, the pad script hold length.
 10. **XboxXBERecomp** was evaluated and rejected: no XDK 5233 signatures; useful only as a reference.
+11. **The copyright (legal) screen is one picture: `gfx/LGL.xmf`.**
+    - The file is an `XMF1` container holding a single texture named `legl`. Its pixels start at byte 300: 640x448, linear X8R8G8B8 (NV2A format 0x1E), stored as B, G, R, 0 with the "X" byte always zero. Nothing follows the pixels.
+    - 448 lines, not 480: it is the NTSC title-safe height the game uses for full-screen 2D. The game uploads it to 0x8184CA80.
+    - THQ's text is painted into the picture (rough small capitals over the same green-brown "Necronomicon" painting with occult sigils that the menus use), so there is no font or string to change; the HD screen redraws it (`tools/legalpack.py`).
+    - The closest open font to the lettering is **Creepster** (Font Diner, SIL OFL). Its (c) is a small raised ring, unlike the original's capital-height circle, so legalpack.py cuts the ring out and scales it.
+    - The text credits "Renaissance Pictures and Bruce Campbell" for the Evil Dead trademarks (Hail to the King's screen names only Renaissance Pictures) and StudioCanal Image S.A. "f/k/a Canal + D.A." for Evil Dead 2, both "(c) 2000, 2002".
 
 ---
 

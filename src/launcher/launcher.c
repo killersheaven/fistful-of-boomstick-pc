@@ -57,6 +57,7 @@ static struct {
     int aspect;          /* 0 4:3, 1 16:9, 2 stretch */
     int vsync;
     int texfilter;       /* 0 auto 1 linear 2 point 3 aniso */
+    int hd;              /* HD replacement pictures (textures folder) */
     int widescreen, progressive, sound;
     char data[PATH_LEN];
     InputBindings keys;
@@ -176,7 +177,7 @@ static void defaults(void)
 {
     memset(&S, 0, sizeof S);
     S.renderer = 0; S.fullscreen = 0; S.window = g_win_default; S.scale = 1; S.aspect = 0;
-    S.vsync = 1; S.texfilter = 0; S.widescreen = 0; S.progressive = 0; S.sound = 1;
+    S.vsync = 1; S.texfilter = 0; S.hd = 1; S.widescreen = 0; S.progressive = 0; S.sound = 1;
     strcpy(S.data, "game");
     xbox_InputKeyboardBindings(&S.keys);
     xbox_InputMap_PadMapDefaults(&S.pad);
@@ -231,6 +232,7 @@ static void load(void)
             else if (!SDL_strcasecmp(k, "aspect") && (i = find(k_aspect_keys, 3, v)) >= 0) S.aspect = i;
             else if (!SDL_strcasecmp(k, "vsync")) S.vsync = atoi(v) != 0;
             else if (!SDL_strcasecmp(k, "texture_filter") && (i = find(k_filter_keys, 4, v)) >= 0) S.texfilter = i;
+            else if (!SDL_strcasecmp(k, "hd_textures")) S.hd = atoi(v) != 0;
         } else if (!SDL_strcasecmp(sec, "game")) {
             if (!SDL_strcasecmp(k, "widescreen")) S.widescreen = 0;   /* crashes the game for now */
             else if (!SDL_strcasecmp(k, "progressive")) S.progressive = atoi(v) != 0;
@@ -263,9 +265,9 @@ static int save(void)
     if (!f) return 0;
     fprintf(f, "; Evil Dead: A Fistful of Boomstick -- written by Launcher.exe\n\n");
     fprintf(f, "[display]\nrenderer = %s\nfullscreen = %d\nwindow = %s\nrender_scale = %d\n"
-               "aspect = %s\nvsync = %d\ntexture_filter = %s\n\n",
+               "aspect = %s\nvsync = %d\ntexture_filter = %s\nhd_textures = %d\n\n",
             S.renderer ? "cpu" : "gpu", S.fullscreen, g_win_key[S.window], k_scales[S.scale],
-            k_aspect_keys[S.aspect], S.vsync, k_filter_keys[S.texfilter]);
+            k_aspect_keys[S.aspect], S.vsync, k_filter_keys[S.texfilter], S.hd);
     fprintf(f, "[game]\nwidescreen = %d\nprogressive = %d\ndata = %s\n\n",
             S.widescreen, S.progressive, S.data);
     fprintf(f, "[audio]\nenabled = %d\n\n", S.sound);
@@ -287,7 +289,7 @@ static int save(void)
 /* ---- the option rows ---------------------------------------------------------- */
 
 enum {
-    O_RENDERER, O_MODE, O_WINDOW, O_SCALE, O_ASPECT, O_FILTER, O_VSYNC,
+    O_RENDERER, O_MODE, O_WINDOW, O_SCALE, O_ASPECT, O_FILTER, O_VSYNC, O_HD,
     O_KEYS,
     O_PAD, O_DZL, O_DZR, O_TRIG, O_SWAP,
     O_WIDE, O_480P, O_SOUND, O_DATA,
@@ -301,6 +303,7 @@ static const khl_row rows_display[] = {
     { "Aspect ratio", "4:3 keeps the original shape with black bars on wide\nscreens. Stretch fills the window (wider image).", KHL_ROW_CHOICE, O_ASPECT, 0 },
     { "Texture filtering", "Game default is the original look. Sharp shows the\ntextures as unfiltered pixels.", KHL_ROW_CHOICE, O_FILTER, 0 },
     { "V-Sync", "No tearing. The game is held to 60 fps either way.", KHL_ROW_CHOICE, O_VSYNC, 0 },
+    { "HD art", "High-resolution redraws of the game's own pictures\n(textures folder, made from your disc). Off shows the originals.", KHL_ROW_CHOICE, O_HD, 0 },
 };
 static const khl_row rows_keys[] = {
     { "Keyboard controls", "Choose which keys act as the Xbox controller's buttons\nand sticks. Press Enter to change them.", KHL_ROW_BINDS, O_KEYS, 0 },
@@ -338,6 +341,7 @@ static void row_value(int id, char *out, size_t n)
     case O_ASPECT: snprintf(out, n, "%s", k_aspects[S.aspect]); break;
     case O_FILTER: snprintf(out, n, "%s", k_filters[S.texfilter]); break;
     case O_VSYNC: snprintf(out, n, "%s", S.vsync ? "On" : "Off"); break;
+    case O_HD: snprintf(out, n, "%s", S.hd ? "On" : "Off"); break;
     case O_DZL: snprintf(out, n, "%d%%", S.pad.deadzone_left); break;
     case O_DZR: snprintf(out, n, "%d%%", S.pad.deadzone_right); break;
     case O_TRIG: snprintf(out, n, "%d%%", S.pad.trigger_threshold); break;
@@ -360,6 +364,7 @@ static void row_change(int id, int d)
     case O_ASPECT: S.aspect = wrap_step(S.aspect, d, 3); break;
     case O_FILTER: S.texfilter = wrap_step(S.texfilter, d, 4); break;
     case O_VSYNC: S.vsync = !S.vsync; break;
+    case O_HD: S.hd = !S.hd; break;
     case O_DZL: S.pad.deadzone_left = (uint8_t)clamp_step(S.pad.deadzone_left, d * 5, 0, 95); break;
     case O_DZR: S.pad.deadzone_right = (uint8_t)clamp_step(S.pad.deadzone_right, d * 5, 0, 95); break;
     case O_TRIG: S.pad.trigger_threshold = (uint8_t)clamp_step(S.pad.trigger_threshold, d * 5, 0, 95); break;
@@ -376,6 +381,7 @@ static void row_change(int id, int d)
 static void row_status(int id, int *lvl, const char **text)
 {
     switch (id) {
+    case O_HD: *lvl = KHL_WORKS; *text = "Works: the copyright screen. More pictures can follow."; break;
     case O_ASPECT: *lvl = KHL_WORKS; *text = "Works. 16:9 needs the game's widescreen mode, which isn't working yet."; break;
     case O_WIDE: *lvl = KHL_NOT_YET; *text = "Not yet: the game crashes on start-up in widescreen."; break;
     case O_480P: *lvl = KHL_PARTIAL; *text = "Partly: experimental."; break;
