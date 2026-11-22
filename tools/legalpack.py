@@ -33,7 +33,7 @@ LINES = [
     "Developed by VIS.  VIS is a trademark of VIS Entertainment plc.  THQ and the",
     "THQ logo are registered trademarks of THQ Inc. All rights reserved.",
 ]
-CREDIT = ["Unofficial recompilation © 2026 ", "Killers’ Heaven", "."]   # the middle part in red
+CREDIT = "Unofficial recompilation © 2026 Killers’ Heaven."   # our line, in red
 RED = (200, 24, 20)                           # the red of the Killers' Heaven logo, a touch lighter for the dark page
 TEXT_BOX = (55, 95, 600, 350)                 # x0, y0, x1, y1 of the text block
 INK = (226, 224, 216)
@@ -187,10 +187,7 @@ def main():
     pitch = float(np.median(np.diff([m[1] for m in metrics]))) * S
     cbase = (metrics[-1][1] + 1) * S + pitch * 1.45
     red = Image.new("L", (W * S, H * S), 0)
-    x = (W * S - width("".join(CREDIT), usual)) / 2
-    for i, part in enumerate(CREDIT):
-        draw(red if i == 1 else ink, x, cbase, part, usual)
-        x += width(part, usual) + usual
+    draw(red, (W * S - width(CREDIT, usual)) / 2, cbase, CREDIT, usual)
 
     both = Image.fromarray(np.maximum(np.array(ink), np.array(red)))
     shadow = both.filter(ImageFilter.GaussianBlur(S * 1.2))

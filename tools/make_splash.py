@@ -52,21 +52,12 @@ def centred(text, y, size, fill, bold=False):
     w = d.textlength(text, font=f)
     d.text(((W - w) / 2, y), text, font=f, fill=fill)
 
-def centred_parts(parts, y, size):
-    """One centred line in several colours: [(text, fill), ...]."""
-    f = ImageFont.truetype(FONT, size)
-    x = (W - sum(d.textlength(t, font=f) for t, _ in parts)) / 2
-    for t, fill in parts:
-        d.text((x, y), t, font=f, fill=fill)
-        x += d.textlength(t, font=f)
-
-RED = (200, 0, 0, 255)        # the red of the Killers' Heaven logo's edge
 y = ly + logo.height + 46
 T1, T2, T3 = ((22, 22, 24, 255), (45, 45, 48, 255), (60, 60, 64, 255)) if STYLE == "grey" \
     else ((236, 236, 236, 255), (170, 170, 170, 255), (110, 110, 114, 255))
 centred(title, y, 34, T1, bold=True)
 centred("Unofficial recompilation", y + 52, 24, T2)
-centred_parts([(f"\u00a9 {year} ", T2), ("Killers' Heaven", RED)], y + 88, 24)
+centred(f"\u00a9 {year} Killers' Heaven", y + 88, 24, T2)
 centred("A free fan project, not affiliated with or endorsed by the rights holders.",
         H - 74, 17, T3)
 centred("Requires your own copy of the game.", H - 48, 17, T3)
