@@ -566,8 +566,119 @@ static const char *readme_text(void)
     return g_readme;
 }
 
+/* A file in the game data folder (S.data: absolute, or relative to the launcher). */
+static void data_path(const char *rel, char *out, size_t n)
+{
+    int abs = S.data[0] == '/' || S.data[0] == '\\' || (S.data[0] && S.data[1] == ':');
+    if (abs) snprintf(out, n, "%s" SEP "%s", S.data, rel);
+    else snprintf(out, n, "%s" SEP "%s" SEP "%s", g_dir, S.data, rel);
+}
+
+/* ---- Extras: the art gallery ---------------------------------------------------
+ * The game's own Gallery (main menu, unlocked as you play) shows 72 pictures from
+ * gfx/dvd/GAL<g>_<nn>.xmf: concept art in groups 0-6 (ten each) and two pages of
+ * VIS team photos in group 7. Each file is an XMF1 texture holding one 640x448
+ * linear X8R8G8B8 picture after a 300-byte header, the same layout as the legal
+ * screen (gfx/LGL.xmf). Here every picture is shown, read from the player's disc. */
+enum { GAL_W = 640, GAL_H = 448, GAL_OFFSET = 300, GAL_GROUPS = 10, GAL_MAX = 200 };
+static struct { char data[PATH_LEN]; int n, grp[GAL_MAX], num[GAL_MAX]; } gal;
+static int gal_sel = 0, gal_shown = -1;
+static SDL_Texture *gal_tex;
+
+static FILE *gal_open(int g, int k)
+{
+    char rel[64], p[PATH_LEN * 2 + 64];
+    FILE *f;
+    snprintf(rel, sizeof rel, "gfx" SEP "dvd" SEP "GAL%d_%02d.xmf", g, k);      /* as on the disc */
+    data_path(rel, p, sizeof p);
+    if ((f = fopen(p, "rb"))) return f;
+    snprintf(rel, sizeof rel, "GFX" SEP "DVD" SEP "GAL%d_%02d.XMF", g, k);      /* as the game asks for it */
+    data_path(rel, p, sizeof p);
+    return fopen(p, "rb");
+}
+
+static int gal_count(void)
+{
+    int g, k;
+    if (gal.n && !strcmp(gal.data, S.data)) return gal.n;
+    snprintf(gal.data, sizeof gal.data, "%s", S.data);
+    gal.n = 0;
+    for (g = 0; g < GAL_GROUPS; g++)
+        for (k = 1; k <= 20 && gal.n < GAL_MAX; k++) {
+            FILE *f = gal_open(g, k);
+            if (!f) break;
+            fclose(f);
+            gal.grp[gal.n] = g; gal.num[gal.n] = k; gal.n++;
+        }
+    return gal.n;
+}
+
+static void gal_enter(void) { if (gal_sel >= gal.n) gal_sel = 0; gal_shown = -1; }
+
+/* loads picture i into gal_tex; 0 if the file isn't the expected picture */
+static int gal_load(int i)
+{
+    static unsigned char px[GAL_W * GAL_H * 4];
+    unsigned char head[4];
+    FILE *f = gal_open(gal.grp[i], gal.num[i]);
+    int ok = 0;
+    if (gal_tex) { SDL_DestroyTexture(gal_tex); gal_tex = NULL; }
+    if (!f) return 0;
+    if (fread(head, 1, 4, f) == 4 && !memcmp(head, "XMF1", 4) && fseek(f, GAL_OFFSET, SEEK_SET) == 0 &&
+        fread(px, 1, sizeof px, f) == sizeof px) ok = 1;
+    fclose(f);
+    if (!ok) return 0;
+    /* bytes B, G, R, X: SDL's RGB888 on a little-endian machine, the unused byte ignored */
+    gal_tex = SDL_CreateTexture(khl_renderer(), SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STATIC, GAL_W, GAL_H);
+    if (!gal_tex) return 0;
+    SDL_UpdateTexture(gal_tex, NULL, px, GAL_W * 4);
+    SDL_SetTextureScaleMode(gal_tex, SDL_ScaleModeLinear);
+    return 1;
+}
+
+static int gal_frame(const khl_input *in)
+{
+    const SDL_FRect box = { 80, 116, 800, 560 };    /* the picture, 640x448 scaled by 1.25 */
+    char sub[96];
+    int n = gal.n, g, first, cnt, i;
+    if (in->cancel || n == 0) {
+        if (gal_tex) { SDL_DestroyTexture(gal_tex); gal_tex = NULL; }
+        gal_shown = -1;
+        return 1;
+    }
+    if (in->dx) gal_sel = (gal_sel + in->dx + n) % n;
+    if (in->click && in->my >= box.y && in->my < box.y + box.h) gal_sel = (gal_sel + (in->mx < 480 ? n - 1 : 1)) % n;
+    if (in->dy == 1 || in->dy == -1) {               /* up / down: the next or previous group */
+        int cur = gal.grp[gal_sel], want = -1;
+        for (i = 0; i < n; i++)          /* the nearest group above or below that is on the disc */
+            if (in->dy > 0 ? gal.grp[i] > cur && (want < 0 || gal.grp[i] < want) : gal.grp[i] < cur && gal.grp[i] > want) want = gal.grp[i];
+        if (want >= 0) for (i = 0; i < n; i++) if (gal.grp[i] == want) { gal_sel = i; break; }
+    }
+    if (gal_sel != gal_shown) { gal_shown = gal_sel; gal_load(gal_sel); }
+
+    g = gal.grp[gal_sel];
+    for (first = gal_sel; first > 0 && gal.grp[first - 1] == g; first--) ;
+    for (cnt = 0; first + cnt < n && gal.grp[first + cnt] == g; cnt++) ;
+    if (g == 7) snprintf(sub, sizeof sub, "The VIS team, page %d of %d", gal_sel - first + 1, cnt);
+    else snprintf(sub, sizeof sub, "Gallery %d, picture %d of %d", g + 1, gal_sel - first + 1, cnt);
+    khl_header("Art gallery", sub);
+    khl_fill(box.x - 4, box.y - 4, box.w + 8, box.h + 8, 0x000000, 255);
+    if (gal_tex) SDL_RenderCopyF(khl_renderer(), gal_tex, NULL, &box);
+    else khl_text(KHL_NORMAL, 480, 400, KHL_CENTRE, 0x8A847C, "Couldn't read this picture");
+    {
+        char pos[32];
+        snprintf(pos, sizeof pos, "%d / %d", gal_sel + 1, n);
+        khl_text(KHL_SMALL, 900, 98, KHL_RIGHT, 0x8A847C, pos);
+    }
+    khl_keys_line("Left / right: picture     Up / down: gallery     Esc / B: back");
+    return 0;
+}
+
 static const khl_extra extras[] = {
-    { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text },
+    { "Art gallery", "The concept art and team pages from the game's Gallery,\nread from your disc (all of it, unlocked or not).", KHL_WORKS, NULL, NULL,
+      gal_count, NULL, NULL, NULL, 0, NULL, NULL, gal_enter, gal_frame },
+    { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text,
+      NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL },
 };
 
 static const char *about_text =
@@ -588,9 +699,7 @@ static int data_ok(void)
 {
     char p[PATH_LEN * 2 + 32];
     FILE *f;
-    int abs = S.data[0] == '/' || S.data[0] == '\\' || (S.data[0] && S.data[1] == ':');
-    if (abs) snprintf(p, sizeof p, "%s" SEP "default.xbe", S.data);
-    else snprintf(p, sizeof p, "%s" SEP "%s" SEP "default.xbe", g_dir, S.data);
+    data_path("default.xbe", p, sizeof p);
     if (!(f = fopen(p, "rb"))) return 0;
     fclose(f);
     return 1;
@@ -640,7 +749,8 @@ static const khl_game game = {
     (int)(sizeof extras / sizeof *extras), extras,
     row_value, row_change, row_activate, row_status,
     load, save, defaults, play,
-    NULL,
+    NULL,                       /* background: the launcher's own glow */
+    KHL_SCREEN_HOME, NULL,
 };
 
 int main(int argc, char **argv)

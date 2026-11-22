@@ -161,6 +161,17 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
     - THQ's text is painted into the picture (rough small capitals over the same green-brown "Necronomicon" painting with occult sigils that the menus use), so there is no font or string to change; the HD screen redraws it (`tools/legalpack.py`).
     - The closest open font to the lettering is **Creepster** (Font Diner, SIL OFL). Its (c) is a small raised ring, unlike the original's capital-height circle, so legalpack.py cuts the ring out and scales it.
     - The text credits "Renaissance Pictures and Bruce Campbell" for the Evil Dead trademarks (Hail to the King's screen names only Renaissance Pictures) and StudioCanal Image S.A. "f/k/a Canal + D.A." for Evil Dead 2, both "(c) 2000, 2002".
+12. **The Gallery's pictures: `gfx/dvd/GAL<g>_<nn>.xmf`, 72 of them.**
+    - The game builds the name with `GFX\DVD\GAL%i_%2.2i.XMF` (string at 0x157974; the code that formats it is near 0x47C10 in `recomp_0002.c`). The main menu's Gallery (`*/Gallery/Bonus Video/Credits`) unlocks them as you play.
+    - Groups 0 to 6 hold ten pictures each: concept art of the characters, Deadites, bosses, weapons and Dearborn's streets, shops and museum, often laid out as sketches pinned over a painting. Group 7 holds two pages of VIS team photos (the "Team Gallery" string).
+    - Each file is 1,147,180 bytes: an `XMF1` container with one `pict` texture, pixels from byte 300, 640x448 linear X8R8G8B8. That is exactly the legal screen's layout (11).
+    - The launcher's **Extras > Art gallery** shows all 72 from the player's disc (`src/launcher/launcher.c`, `gal_*`).
+13. **The game asks for movies the disc doesn't have.**
+    - `Default.xbe` builds movie paths from `D:\XMV\30FPS4X3%s`, `30FPS16X9`, `25FPS4X3` and `25FPS16X9` (0x157E90 and on): NTSC and PAL, 4:3 and widescreen. The USA/Europe disc has only `XMV\30FPS4x3`: `THQ`, `VIS`, `attract`, `intro`, `mid` and `outro` (.xmv, 224 MB).
+    - So the 16:9 and 25 fps movie sets were planned, or cut for space. This may be part of why widescreen mode crashes (8): it probably asks for 16:9 assets that aren't there.
+    - The movies are played by the XDK's XMV decoder, which is statically linked in the XBE (the `XMV` section), so the port plays them through the game's own code.
+    - The XBE also names `\Device\Harddisk0\Partition1\devkit\xbmovie.dat`, a devkit-only movie cache.
+14. **Character models: `ANM/*.XBD`** (`ASH`, `Male`, `Dog`, `BOSS1`, `BOSS2`, `Boss3`, `EldBoss`), also `XMF1` containers. Each starts with an `IXMF` chunk (4x4 identity matrices) followed by `OXMF` object chunks. The game's own error strings call them "XBD character" and "XBD scene" files. `ANM/CharProp.dat`, `CharAnim.Map` and `Costumes.cos` sit next to them. The format isn't decoded yet.
 
 ---
 
