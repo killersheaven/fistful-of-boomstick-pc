@@ -154,10 +154,10 @@ static void ui_help(float y, const char *help)
     if (b[0]) ui_text(0, 60, y + 21, 0, C_HELP, 255, b);
 }
 
-static void ui_header(const khl_game *g, const char *sub)
+static void ui_header(const char *title, const char *sub)
 {
-    ui_text(2, 60, 64, 0, C_HEAD, 255, g->window_title);
-    ui_text(1, 60, 98, 0, C_SUB, 255, sub);
+    ui_text(2, 60, 64, 0, C_HEAD, 255, title);
+    if (sub) ui_text(1, 60, 98, 0, C_SUB, 255, sub);
 }
 
 static void ui_glow(void)
@@ -223,6 +223,19 @@ void khl_message(int lvl, const char *fmt, ...)
 
 SDL_Window *khl_window(void) { return ui_w; }
 
+/* ---- drawing for games (khl.h) ----------------------------------------------- */
+
+SDL_Renderer *khl_renderer(void) { return ui_r; }
+void khl_text(int size, float x, float y, int align, uint32_t rgb, const char *s)
+{
+    if (ui_r && s) ui_text(size < 0 || size > 2 ? 1 : size, x, y, align, rgb, 255, s);
+}
+float khl_text_width(int size, const char *s) { return ui_r && s ? ui_text_w(size < 0 || size > 2 ? 1 : size, s) : 0; }
+void khl_fill(float x, float y, float w, float h, uint32_t rgb, int alpha) { if (ui_r) ui_fill(x, y, w, h, rgb, alpha); }
+void khl_selbar(float x, float y, float w, float h) { if (ui_r) ui_selbar(x, y, w, h, 170, C_SEL); }
+void khl_header(const char *title, const char *sub) { if (ui_r) ui_header(title, sub); }
+void khl_keys_line(const char *keys) { if (ui_r && keys) ui_text(0, 60, 690, 0, C_DIM, 255, keys); }
+
 static void draw_message(void)
 {
     if (!msg_text[0] || SDL_TICKS_PASSED(SDL_GetTicks(), msg_until)) return;
@@ -234,7 +247,8 @@ static void draw_message(void)
 
 /* ---- the launcher ---------------------------------------------------------- */
 
-enum { S_HOME, S_OPTIONS, S_BINDS, S_EXTRAS, S_READ };
+enum { S_HOME = KHL_SCREEN_HOME, S_OPTIONS = KHL_SCREEN_OPTIONS, S_BINDS = KHL_SCREEN_BINDS, S_EXTRAS = KHL_SCREEN_EXTRAS,
+       S_READ = KHL_SCREEN_READ, S_LIST = KHL_SCREEN_LIST, S_CUSTOM = KHL_SCREEN_CUSTOM };
 enum { B_SAVE, B_DEFAULTS, B_CANCEL, NBTN };
 static const char *btn_label[NBTN] = { "Save", "Defaults", "Cancel" };
 static const char *btn_help[NBTN] = { "Save these settings.", "Put every setting back to its default (not saved until you press Save).",
@@ -249,6 +263,13 @@ static void row_status(const khl_game *g, const khl_row *r, int *lvl, const char
     *lvl = KHL_WORKS; *text = "Works.";
     if (g->status) g->status(r->id, lvl, text);
     if (*lvl < 0 || *lvl > 3) *lvl = KHL_WORKS;
+}
+
+/* an extra's name on the Extras screen: "Cutscenes (56)" when it counts its items */
+static void extra_label(const khl_extra *x, char *out, size_t n)
+{
+    if (x->count) snprintf(out, n, "%s (%d)", x->label, x->count());
+    else snprintf(out, n, "%s", x->label);
 }
 
 static int sdl_pad_dir(const SDL_Event *e, int *dx, int *dy)
@@ -269,10 +290,13 @@ int khl_run(const khl_game *g)
     SDL_Rect bg_src = { 0, 0, 0, 0 };
     float dpi = 96, f, sc;
     int ww, wh, ow, oh, i;
-    int screen = S_HOME, result = -1;
+    int screen = g->start_screen == KHL_SCREEN_OPTIONS ? S_OPTIONS : S_HOME, result = -1;
+    int waiting = 0;                      /* Play chosen, play() said KHL_PLAY_WAIT */
     int home_sel = 0, page = 0, sel = 0, btn = B_SAVE;
     int bsel = 0, btop = 0, bwait = -1, bidx = 0; Uint32 bwait_since = 0;
     int extras_sel = 0, read_top = 0, nlines = 0, read_back = S_EXTRAS;
+    int xidx = 0, lsel = 0, ltop = 0;     /* the open list or custom extra; list selection and scroll */
+    char read_title_buf[160];
     const char *read_title = "";
     static char lines[LINES_MAX][LINE_MAX];
     const char *keys = getenv("KHL_KEYS"), *shot = getenv("KHL_SHOT");
@@ -303,7 +327,8 @@ int khl_run(const khl_game *g)
     for (i = 0; i < SDL_NumJoysticks(); i++) if (SDL_IsGameController(i)) { pad = SDL_GameControllerOpen(i); break; }
 
     while (result < 0) {
-        int act = 0, dx = 0, dy = 0, cancel = 0, click = 0, tab = 0, del = 0;
+        int act = 0, dx = 0, dy = 0, cancel = 0, click = 0, tab = 0, del = 0, wheel = 0;
+        float drag_x = 0, drag_y = 0;
         const khl_page *pg = &g->pages[page];
         const khl_binds *bd = g->nbinds ? &g->binds[bidx] : NULL;
         SDL_Event e;
@@ -352,10 +377,13 @@ int khl_run(const khl_game *g)
                 }
             } else if (e.type == SDL_CONTROLLERAXISMOTION) sdl_pad_dir(&e, &dx, &dy);
             else if (e.type == SDL_CONTROLLERDEVICEADDED && !pad) pad = SDL_GameControllerOpen(e.cdevice.which);
-            else if (e.type == SDL_MOUSEMOTION) { mx = (float)e.motion.x; my = (float)e.motion.y; }
+            else if (e.type == SDL_MOUSEMOTION) {
+                mx = (float)e.motion.x; my = (float)e.motion.y;
+                if (e.motion.state & SDL_BUTTON_LMASK) { drag_x += (float)e.motion.xrel; drag_y += (float)e.motion.yrel; }
+            }
             else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) { mx = (float)e.button.x; my = (float)e.button.y; click = 1; }
             else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) cancel = 1;
-            else if (e.type == SDL_MOUSEWHEEL) dy = e.wheel.y > 0 ? -3 : 3;
+            else if (e.type == SDL_MOUSEWHEEL && e.wheel.y) { dy = e.wheel.y > 0 ? -3 : 3; wheel = dy; }
         }
         if (result >= 0) break;
         if (keys && *keys) {                                   /* scripted keys (test hook): one per frame */
@@ -389,6 +417,11 @@ int khl_run(const khl_game *g)
         }
 
         /* ---- screens ---- */
+        if (waiting) {                         /* Play is waiting for the game to be ready */
+            int r = g->play ? g->play() : KHL_PLAY_GO;
+            if (r == KHL_PLAY_GO) { result = 1; break; }
+            if (r != KHL_PLAY_WAIT) waiting = 0;
+        }
         if (screen == S_HOME) {
             static const char *items[4] = { "Play", "Options", "Extras", "Quit" };
             static const float HY = 392;
@@ -400,11 +433,15 @@ int khl_run(const khl_game *g)
             for (i = 0; i < 4; i++)
                 if (mx >= 0 && my >= HY + i * 48 - 34 && my < HY + i * 48 + 10 && mx > 340 && mx < 620) { home_sel = i; if (click) act = 1; }
             if (dy) home_sel = (home_sel + (dy > 0 ? 1 : 3)) % 4;
-            if (cancel) result = 0;
+            if (cancel) { if (waiting) waiting = 0; else result = 0; }
             if (act) {
                 if (home_sel == 0) {
                     if (g->save && !g->save()) khl_message(KHL_NOT_YET, "Could not save the settings file.");
-                    else if (!g->play || g->play()) result = 1;
+                    else {
+                        int r = g->play ? g->play() : KHL_PLAY_GO;
+                        if (r == KHL_PLAY_GO) result = 1;
+                        else if (r == KHL_PLAY_WAIT) waiting = 1;
+                    }
                 } else if (home_sel == 1) { screen = S_OPTIONS; page = 0; sel = 0; btn = B_SAVE; }
                 else if (home_sel == 2) { screen = S_EXTRAS; extras_sel = 0; }
                 else result = 0;
@@ -476,7 +513,7 @@ int khl_run(const khl_game *g)
             }
             if (cancel) { if (g->load) g->load(); screen = S_HOME; }
             if (screen == S_OPTIONS) {
-                ui_header(g, "Options");
+                ui_header(g->window_title, "Options");
                 if (tabs) {
                     float x = 60;
                     for (i = 0; i < g->npages; i++) {
@@ -552,7 +589,7 @@ int khl_run(const khl_game *g)
             if (bsel < btop) btop = bsel;
             if (bsel >= btop + VIS) btop = bsel - VIS + 1;
             if (screen == S_BINDS) {
-                ui_header(g, bd->title);
+                ui_header(g->window_title, bd->title);
                 for (i = 0; i < VIS && btop + i < krows; i++) {
                     int r = btop + i, on = bsel == r;
                     float y = y0 + i * ROW_H;
@@ -568,11 +605,19 @@ int khl_run(const khl_game *g)
                 }
                 if (btop > 0) ui_text(1, 904, y0 - 30, 2, C_DIM, 255, "^");
                 if (btop + VIS < krows) ui_text(1, 904, y0 + VIS * ROW_H - 12, 2, C_DIM, 255, "v");
-                if (bwait >= 0) ui_help(576, bd->capture == KHL_CAPTURE_PAD ? "Press the controller button for this. Esc keeps the old one.\nDelete clears it."
-                                                                           : "Press the new key. Esc keeps the old one.\nDelete clears it.");
-                else ui_help(576, bd->hint);
-                ui_text(0, 60, 690, 0, C_DIM, 255, bd->change ? "Enter / A: change     Left / right: pick     Del / X: clear     Esc / B: back"
-                                                               : "Enter / A: change     Del / X: clear     Esc / B: back");
+                if (bwait >= 0) {
+                    char h[200];
+                    snprintf(h, sizeof h, "%s Esc keeps the old one.%s",
+                             bd->capture == KHL_CAPTURE_PAD ? "Press the controller button for this." : "Press the new key.",
+                             bd->clear ? "\nDelete clears it." : "");
+                    ui_help(576, h);
+                } else ui_help(576, bd->hint);
+                {   /* the keys this screen takes */
+                    char k[200];
+                    snprintf(k, sizeof k, "Enter / A: change     %s%sEsc / B: back", bd->change ? "Left / right: pick     " : "",
+                             bd->clear ? "Del / X: clear     " : "");
+                    ui_text(0, 60, 690, 0, C_DIM, 255, k);
+                }
             }
         } else if (screen == S_EXTRAS) {
             const float y0 = 250;
@@ -582,17 +627,29 @@ int khl_run(const khl_game *g)
             if (cancel || (act && extras_sel == next - 1)) { screen = S_HOME; act = 0; }
             if (act) {
                 const char *t = NULL;
-                if (extras_sel < g->nextras) { t = g->extras[extras_sel].text ? g->extras[extras_sel].text() : NULL; read_title = g->extras[extras_sel].label; }
-                else { t = g->about; read_title = "About this port"; }
-                if (t && *t) { screen = S_READ; read_top = 0; read_back = S_EXTRAS; nlines = wrap(1, t, 820, lines, LINES_MAX); }
-                else khl_message(KHL_NOT_YET, "Nothing to show.");
+                const khl_extra *x = extras_sel < g->nextras ? &g->extras[extras_sel] : NULL;
+                if (x && x->count && x->count() <= 0) khl_message(KHL_NOT_YET, "Nothing to show.");
+                else if (x && x->frame) {                              /* a screen of the game's own */
+                    xidx = extras_sel; screen = S_CUSTOM;
+                    if (x->enter) x->enter();
+                } else if (x && x->count) {                            /* a list */
+                    xidx = extras_sel; screen = S_LIST; lsel = 0; ltop = 0;
+                } else {
+                    if (x) { t = x->text ? x->text() : NULL; read_title = x->label; }
+                    else { t = g->about; read_title = "About this port"; }
+                    if (t && *t) { screen = S_READ; read_top = 0; read_back = S_EXTRAS; nlines = wrap(1, t, 820, lines, LINES_MAX); }
+                    else khl_message(KHL_NOT_YET, "Nothing to show.");
+                }
+                act = 0;
             }
             if (screen == S_EXTRAS) {
-                ui_header(g, "Extras");
+                ui_header(g->window_title, "Extras");
                 for (i = 0; i < next; i++) {
                     float y = y0 + i * 56;
                     int on = extras_sel == i, lvl = i < g->nextras ? g->extras[i].status : 0;
-                    const char *lbl = i < g->nextras ? g->extras[i].label : i == next - 2 ? "About this port" : "Back";
+                    char lbl[160];
+                    if (i < g->nextras) extra_label(&g->extras[i], lbl, sizeof lbl);
+                    else snprintf(lbl, sizeof lbl, "%s", i == next - 2 ? "About this port" : "Back");
                     if (lvl < 0 || lvl > 3) lvl = 0;
                     if (on) ui_selbar(40, y - 36, 560, 48, 170, C_SEL);
                     ui_text(2, 64, y, 0, on ? 0xFFFFFF : C_ITEM, 255, lbl);
@@ -605,6 +662,63 @@ int khl_run(const khl_game *g)
                     if (x->status_text) ui_text(0, 60, 620, 0, status_rgb[lvl], 255, x->status_text);
                 } else ui_help(576, extras_sel == next - 2 ? "What this is, and credits." : "Back to the main screen.");
             }
+        } else if (screen == S_LIST) {
+            enum { VIS = 14 };
+            const khl_extra *x = &g->extras[xidx];
+            const int n = x->count(), cols = x->columns > 1 ? x->columns : 1, rows = (n + cols - 1) / cols;
+            const float y0 = 150, rh = 36, cw = 880.0f / cols;
+            int r, c;
+            if (mx >= 0)
+                for (r = 0; r < VIS && ltop + r < rows; r++) for (c = 0; c < cols; c++) {
+                    int k = (ltop + r) * cols + c;
+                    if (k >= n) break;
+                    if (my >= y0 + r * rh - 26 && my < y0 + r * rh + 10 && mx >= 40 + c * cw && mx < 40 + (c + 1) * cw) { lsel = k; if (click) act = 1; }
+                }
+            if (dy) {      /* one row, three for the wheel, a page for Page Up / Down */
+                int step = dy == 1 || dy == -1 || dy == 3 || dy == -3 ? dy : (dy > 0 ? VIS : -VIS);
+                lsel += step * cols;
+            }
+            if (dx && cols > 1) lsel += dx;
+            if (lsel >= n) lsel = n - 1;
+            if (lsel < 0) lsel = 0;
+            if (lsel / cols < ltop) ltop = lsel / cols;
+            if (lsel / cols >= ltop + VIS) ltop = lsel / cols - VIS + 1;
+            if (cancel) screen = S_EXTRAS;
+            else if (act && n > 0) {
+                const char *t = x->item_text ? x->item_text(lsel) : NULL;
+                if (t && *t) {
+                    read_title_buf[0] = 0;
+                    if (x->item) x->item(lsel, read_title_buf, sizeof read_title_buf);
+                    read_title = read_title_buf; read_back = S_LIST; read_top = 0;
+                    nlines = wrap(1, t, 820, lines, LINES_MAX); screen = S_READ;
+                } else if (x->item_run) {
+                    x->item_run(lsel);
+                    mx = my = -1;        /* don't let the pointer's old place pick another item */
+                }
+            }
+            if (screen == S_LIST) {
+                ui_header(x->label, x->list_sub);
+                for (r = 0; r < VIS && ltop + r < rows; r++) for (c = 0; c < cols; c++) {
+                    int k = (ltop + r) * cols + c, on = k == lsel;
+                    float y = y0 + r * rh, xx = 40 + c * cw;
+                    char v[160], vf[160];
+                    if (k >= n) break;
+                    v[0] = 0;
+                    if (x->item) x->item(k, v, sizeof v);
+                    if (on) ui_selbar(xx, y - 26, cw - (cols > 1 ? 12 : 0), 34, 170, C_SEL);
+                    ui_fit(1, cw - 48, v, vf, sizeof vf);
+                    ui_text(1, xx + 24, y, 0, on ? 0xFFFFFF : C_ITEM, 255, vf);
+                }
+                if (ltop > 0) ui_text(1, 904, y0 - 30, 2, C_DIM, 255, "^");
+                if (ltop + VIS < rows) ui_text(1, 904, y0 + VIS * rh - 12, 2, C_DIM, 255, "v");
+                ui_text(0, 60, 690, 0, C_DIM, 255, x->list_keys ? x->list_keys : "Enter / A: open     Esc / B: back");
+            }
+        } else if (screen == S_CUSTOM) {
+            khl_input in;
+            memset(&in, 0, sizeof in);
+            in.dx = dx; in.dy = dy; in.wheel = wheel; in.act = act; in.cancel = cancel; in.del = del; in.tab = tab;
+            in.click = click; in.mx = mx; in.my = my; in.drag_x = drag_x; in.drag_y = drag_y; in.pad = pad;
+            if (g->extras[xidx].frame(&in)) { screen = S_EXTRAS; mx = my = -1; }
         } else if (screen == S_READ) {
             enum { VIS = 16 };
             int maxtop = nlines > VIS ? nlines - VIS : 0;
@@ -613,7 +727,7 @@ int khl_run(const khl_game *g)
             if (read_top < 0) read_top = 0;
             if (cancel || act) screen = read_back;
             if (screen == S_READ) {
-                ui_header(g, read_title);
+                ui_header(g->window_title, read_title);
                 for (i = 0; i < VIS && read_top + i < nlines; i++) ui_text(1, 70, 160 + i * 31, 0, C_ITEM, 255, lines[read_top + i]);
                 if (read_top > 0) ui_text(1, 904, 140, 2, C_DIM, 255, "^");
                 if (read_top < maxtop) ui_text(1, 904, 160 + VIS * 31 - 12, 2, C_DIM, 255, "v");
@@ -621,6 +735,11 @@ int khl_run(const khl_game *g)
             }
         }
 
+        if (g->overlay) {
+            int id = -1;
+            if (screen == S_OPTIONS && sel >= 0 && sel < g->pages[page].nrows) id = g->pages[page].rows[sel].id;
+            g->overlay(screen, page, id, waiting);
+        }
         draw_message();
 
         if (shot && !(keys && *keys)) {     /* test hook: screenshot then close */
