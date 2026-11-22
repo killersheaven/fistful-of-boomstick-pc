@@ -218,7 +218,7 @@ static void load(void)
             else if (!_stricmp(k, "vsync")) S.vsync = atoi(v) != 0;
             else if (!_stricmp(k, "texture_filter") && (i = find(k_filter_keys, 4, v)) >= 0) S.texfilter = i;
         } else if (!_stricmp(sec, "game")) {
-            if (!_stricmp(k, "widescreen")) S.widescreen = atoi(v) != 0;
+            if (!_stricmp(k, "widescreen")) S.widescreen = 0;   /* crashes the game for now */
             else if (!_stricmp(k, "progressive")) S.progressive = atoi(v) != 0;
             else if (!_stricmp(k, "data") && *v) strncpy(S.data, v, MAX_PATH - 1);
         } else if (!_stricmp(sec, "audio")) {
@@ -548,7 +548,7 @@ static void build_pages(HWND parent, int x0, int y0, int w, int h)
     {
         HWND p = g_page[3];
         int y = 16;
-        h_wide = check(p, "Widescreen (16:9) -- the console's widescreen setting, which the game reads", 16, y, 540, ID_WIDE, 0); y += 26;
+        h_wide = check(p, "Widescreen (16:9) -- not working yet: the game crashes on start-up", 16, y, 540, ID_WIDE, 0); EnableWindow(h_wide, FALSE); y += 26;
         mk(p, "STATIC", "    Pair it with the 16:9 aspect ratio on the Display tab. Experimental.", SS_LEFT, 16, y, 540, 20, 0); y += 34;
         h_480p = check(p, "Progressive scan (480p) -- the console setting; experimental", 16, y, 540, ID_480P, 0); y += 34;
         h_sound = check(p, "Sound", 16, y, 540, ID_SOUND, 1); y += 44;
