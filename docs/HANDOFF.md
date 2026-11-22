@@ -1,0 +1,216 @@
+# Evil Dead Collection — Fistful of Boomstick PC port: handoff (2026-11-22)
+
+For the next agent (Claude or human). This covers everything done on *Evil Dead: A Fistful of Boomstick* (FoB), plus the shared Killers' Heaven pieces it touched in *Hail to the King* (HttK). It isn't legal advice; see §9.
+
+---
+
+## 1. Where things are
+
+| What | Where |
+|---|---|
+| FoB source repo | `killersheaven/fistful-of-boomstick-pc` (**private**, `main`). Author `Killers' Heaven <killersheaven@users.noreply.github.com>`. |
+| HttK repo (separate project) | `killersheaven/hail-to-the-king-pc` (public). PR #2 (branch `splash-screen`): splash screen plus "Unofficial recompilation" wording. **Not merged yet.** |
+| Toolkit | `sp00nznet/xboxrecomp` **v0.18.0, commit 37b61d5**, plus `patches/xboxrecomp-fob.patch` (all our toolkit changes; regenerate it with `git diff` in the toolkit checkout). |
+| User's PC: FoB folder | `C:\Users\katko\Downloads\Evil Dead - A Fistful of Boomstick (USA, Europe)\` |
+| User's PC: test build | `...\pc-build\`: `Launcher.exe`, `fistful_of_boomstick.exe`, `README.txt`, `settings.ini` (written by the launcher), `debug.ini` (test switches, §6), `log.txt`, `game\` (the user's extracted disc, about 1.1 GB), `dumps\` (test captures; safe to delete). |
+| User's PC: extracted XBE and backup | `...\_recomp_extract\` (`default.xbe`, `files.json`, an old WIP tarball). |
+| HttK folder on the user's PC | `C:\Users\katko\Downloads\Evil Dead - Hail to the King (USA)` — **read-only. The user said "do not mess with the other project here."** Work on HttK through its repo only. |
+| Technical-discoveries doc | Claude Doc "Fistful of Boomstick — Technical Notes": https://claude.ai/artifact/ER2LcnuATz6LTCeQgHAM4H. It holds status, discoveries and a dated log; updated to 2026-11-21. |
+| Project docs | `claude/distribution-plan.md` (the rules for distributing freely) and this handoff. |
+
+**Game:** the Xbox version, USA/Europe, Redump-verified XISO. NTSC, 60 Hz. XDK 5233, with D3D8, DSOUND, XMV and XPP statically linked. 4,401 functions translated plus 2 seeds; 0 failures.
+
+---
+
+## 2. Build
+
+The container cross-compiles Windows exes with llvm-mingw.
+```
+# toolkit at 37b61d5 with the patch applied: /home/claude/sp00nznet/xboxrecomp
+cd ~/edc/games/fistful-of-boomstick
+XBE=~/fob/game/default.xbe ./regen.sh          # lift + generate src/recomp/gen (SKIP_DISASM=1: re-lift only)
+cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DXBOXRECOMP_DIR=/home/claude/sp00nznet/xboxrecomp
+cmake --build build-win -j16                   # -> Launcher.exe, fistful_of_boomstick.exe (both static)
+```
+- **Generated code isn't committed.** `src/recomp/gen` is about 31 MB and comes from the user's XBE.
+- **Splash image:** `tools/make_splash.py` writes `src/gpu/splash.rgba` (`SPLASH_STYLE=grey`, the chosen look). `game.rc` embeds it as RCDATA 102, and CMake rebuilds the `.rc` when it changes.
+- **Launcher logo:** `src/launcher/logo.rgba` comes from `assets/killers-heaven-logo.png` (RCDATA 101).
+
+**Delivering to the user's PC:**
+1. Copy the exe to a **new, unique filename** under `/mnt/user-data/outputs/...`. Re-using a staged path once delivered a stale older exe.
+2. `device_commit_files` with `force:true`.
+3. **Always check the md5 on the PC with `device_bash`.**
+
+**Testing in the container:** Wine 9 plus Xvfb `:7` plus llvmpipe.
+- Run under `env -i HOME=/root PATH=/usr/bin:/bin DISPLAY=:7 WINEDEBUG=-all WINEPREFIX=/root/.wine64 ...`. Something in the container's environment crashes Wine otherwise.
+- Set `RECOMP_AUDIO_OFF=1`: Wine has no sound device.
+- **Xvfb dies from time to time.** Check `pgrep Xvfb` and restart it, or the D3D11 device silently fails.
+- Speed: about 40 to 57 fps at the logos, a few fps in 3D. Reaching the level with `RECOMP_PAD_SCRIPT=@script.txt` takes 13 to 15 minutes. The user's PC is far faster, so for anything in the level, ask the user to do a run with `debug.ini` switches.
+
+---
+
+## 3. Architecture (what we built on top of the toolkit)
+
+- **`src/main.c`:** the entry point.
+  - Portable fault handler.
+  - Loads settings, then sets the default environment (`fob_default_env`: `RECOMP_AC97_READY`, `USB`, `TITLE_KEVENTS`, `PB_EXEC`, `VBLANK=paced`, `KEYBOARD`, `FLIP_PACING`, `WINDOW_TITLE`, **`RECOMP_CONTIG_AVOID_IMAGE=1`**).
+  - Registers the D3D11 back end and shows the splash.
+  - Calls `xbox_OhciInit` and `xbe_entry_point`.
+- **`src/settings.c`:** reads `debug.ini` first, then `settings.ini`, both next to the exe, into environment variables. A variable already set in the environment wins.
+  - Sections: `[display] [game] [audio] [keyboard] [controller] [debug]`.
+  - In `[debug]`, any unknown key is upper-cased and passed through as an environment variable. So `recomp_apu_trace = 1` sets `RECOMP_APU_TRACE=1`.
+- **`src/recomp_manual.c`:** the `sub_000E6FE0_enter` hook. It feeds the D3D device's semaphore address (`MEM32(0xFB8A8)+0x30`) to `nv2a_pb_set_semaphore_target`, which fixes D3D_BlockOnTime.
+- **`src/gpu/fob_d3d11.cpp`** (C++17, Windows only):
+  - **Window thread:** Alt+Enter or F11 toggles fullscreen, Alt+F4 quits, keys go to `xbox_InputKeySet`. Title: "Evil Dead: A Fistful of Boomstick - Killers' Heaven Recomp".
+  - **Device:** D3D11, hardware first, WARP as the fallback. Shaders are compiled at run time with D3DCompile.
+  - **Vertex shader:** turns surface pixels into clip space, rebuilding `clip = ndc * w`. Triangles with w < 0 are kept and the hardware clips them.
+  - **Pixel shader:** an uber-shader port of `nv2a_combiner.c`, covering stage fetch modes 0 to 5, the combiners, the final combiner and the alpha test.
+  - **Specialised shaders (the speed fix):** each distinct combiner set-up (`SpecKey`) gets its own shader compiled with the registers as `#define`s, built on 2 worker threads. Draws use the uber-shader until theirs is ready. GPU time per frame dropped from about 280 ms to about 15 ms on llvmpipe; on the user's PC it's 0.05 ms at 60 fps.
+  - **Render targets:** kept per colour-surface VA and scaled by `FOB_RENDER_SCALE` (default 2). Depth is D24S8 per zeta VA. A texture whose address matches a surface is sampled straight from the GPU (render-to-texture).
+  - **Texture cache:** hashed once per frame. Decoded with `nv2a_backend_decode_texture`, which now passes the palette for P8 textures. A failed decode is cached for that frame. **Linear textures take texel coordinates; swizzled and DXT textures take normalised ones** (`texinfo.z = pitch ? 1 : 0`).
+  - **Present:** always the console's 4:3 picture, or 16:9 or stretch from settings, never derived from the surface size.
+  - **Statistics every 5 s:** fps; draws, triangles and uploads per frame; ms per frame split into draw calls, textures, present and GPU timestamp; shader hits and misses.
+  - **Diagnostics:** `FOB_DUMP_DIR`/`FOB_DUMP_EVERY` (BMP frames), `FOB_DRAW_LOG` (per-draw line on dumped frames: bounds, w, texcoords, d0, fog, final combiner, blend, textures), `FOB_TEX_DUMP` (every texture upload as a BMP, colour on the left, alpha on the right), `FOB_DEPTH_CLIP=0` (clamp z instead of clipping), `FOB_NO_DEPTH`, `FOB_GENERAL_SHADER=1`, `FOB_NO_SPLASH`.
+  - **Splash:** `fob_d3d11_splash()` shows resource 102 for about 3 s with a fade. Any key skips it.
+- **`src/launcher/launcher.c`:** Win32 launcher with a Killers' Heaven header and logo.
+  - **Display tab:** renderer GPU/CPU; window sizes **listed from the monitor's own display modes** with their aspect ratio, defaulting to the largest that fits; fullscreen; render scale; aspect; V-Sync; filter.
+  - **Keyboard tab:** click a control, then press a key. Esc cancels, Delete clears.
+  - **Controller tab:** sources, deadzones, swap sticks.
+  - **Game tab:** widescreen (**disabled: it crashes**), 480p, sound, data folder, credits.
+  - Writes `settings.ini`. Play runs the game with stdout and stderr going to `log.txt`.
+  - `FOB_LAUNCHER_TAB` opens a given tab (for testing).
+- **`src/version.h`:** 0.3.1. Credit string: "Unofficial recompilation (c) 2026 Killers' Heaven". "PC" was dropped deliberately so other platforms can use the same wording; don't put it back.
+
+### Toolkit patch (`patches/xboxrecomp-fob.patch`) — main points
+- **`kernel/nv2a_backend.h` and `nv2a_pb_exec.c`:**
+  - `Nv2aBatchEx` and `Nv2aVertexEx`, with `draw_ex` and `present` back-end hooks.
+  - The `draw_ex` path keeps triangles that cross the eye plane and drops only w = 0, NaN or inf, or triangles wholly behind the eye.
+  - Texture pitch is zeroed for swizzled and DXT formats; it was a stale value from an earlier bind.
+  - The palette is passed to decode.
+  - `RECOMP_FFP_TRACE` added, plus a wall-clock fps counter.
+- **`kernel/nv2a_vsh_interp.c`:** oPos starts at (0,0,0,1). FoB's 2D sprite program writes only xy.
+- **`kernel/mmio_decode*.h` and `xbox_memory_layout.c`:** Linux x86-64 MMIO trapping for the APU, AC'97 and OHCI. The ALU-with-memory-operand instructions the decoder lacks fall back to the Windows decoder.
+- **`apu/apu_core.c`:** `RECOMP_AUDIO_OFF`.
+- **`apu/apu_dsp.c`:** `RECOMP_APU_BINSTATS` (level per mixbin every 5 s) and `RECOMP_APU_MIXDOWN_ALL=2` (a speaker-only downmix; not needed, since FoB uses bins 0/1 and 6/7).
+- **`apu/apu_vp.c`:** `RECOMP_APU_ADPCM_TRACE`, which prints the first ADPCM block of each voice with the RAM and window copies side by side.
+- **`input/keyboard.c` and `xinput_device.c`:** `RECOMP_KEYS_<control>` and `RECOMP_PAD_*` remapping from the launcher.
+- **`video/fb_present.c`:** `RECOMP_WINDOW_TITLE`, used by the CPU renderer's window.
+
+---
+
+## 4. Status (v0.3.1)
+
+**Working on the user's PC (RTX-class GPU, fullscreen 2560x1600):**
+- **Splash, then the THQ and VIS logo movies, then the attract movie** with "Press START", then the title menu and options.
+- **New game, intro movie, loading, the in-engine intro with subtitles, gameplay:** Ash moves, the shotgun fires, the HUD and pause and inventory menus work.
+- **Locked 60 fps** with up to about 1,000 draws per frame.
+- **Sound:** music, movie audio and dialogue have always been clean. **Sound effects were fixed on 2026-11-22** (§5.4).
+- **Launcher, branding, Alt+F4, controller and keyboard** all work.
+
+**Open problems, in priority order:**
+1. **Level 3D: the ground is black and the walls are flat grey (untextured-looking).**
+   - The buildings were mostly invisible until the memory fix (§5.4). After it, walls, roofs, window frames and light cones draw.
+   - The ground vertices carry `d0 ≈ 0.19` with alpha from 0 to 1. The world programs pass the vertex colour through (`mov oD0, v2; mov oT0, v7`); there's no lighting maths in the shader.
+   - The user's last run (`debug.ini`: `fob_tex_dump`, `draw_log=1`, `fob_depth_clip=0`) saved **175 textures to `pc-build\dumps\tex`** and a draw log in `log.txt`. **This is the next thing to analyse:**
+     - Find the ground and wall draws in the draw log (the ground draws look like `216 v x -373440..107690 ... T0 81680E00 fmt 0F 128x128`).
+     - Check their textures in the dump: are the DXT5 (0x0F) decodes right? Is the alpha correct?
+     - Check the blend state. The ground draws use blend 1 with src/dst 302/303, i.e. SRC_ALPHA/INV_SRC_ALPHA, with alpha 0 to 1 from the vertices. That may be what fades the ground to black.
+   - Suspects: the vertex-colour attribute format or order (D3DCOLOR is BGRA); DXT5 alpha; blending; the per-frame texture hash missing in-place updates; the gamma ramp the game might set (not modelled).
+   - Not the cause: fixed-function lighting (the level uses vertex programs, so `RECOMP_FFP_FLIP_NORMALS` did nothing).
+2. **The attract demo freezes or goes black.** Leaving the attract movie running until it ends moves on to an in-engine demo, which hangs or is black.
+3. **Widescreen crashes at start-up**, at the first read of `GFX\FONTS.XMF`. The launcher option is greyed out.
+4. **One 128x128 texture of format 0x2E** (a swizzled depth format, probably a shadow map) can't be decoded. It's minor.
+5. **The in-engine intro can't be skipped.** It may be how the game works.
+6. **Planned:**
+   - Keyboard glyphs: swap the game's button-prompt icons for keycaps of the current bindings when playing on keyboard. Generate them at run time, our own art.
+   - The collection launcher (§8).
+   - PS2 version support.
+
+---
+
+## 5. Discoveries (most aren't documented anywhere else)
+
+1. **NTSC 60 Hz.** The "50 fps at the logos" reading was a broken meter. The toolkit's fps counter used `clock()`, which is CPU time. The wall clock shows 60.00 with flip pacing.
+2. **The slowness was the pixel shader, not the CPU.**
+   - With a null renderer, the game logic runs at more than 220 fps.
+   - The NV2A uber-shader indexes registers dynamically, which forces scratch memory.
+   - Specialising a shader per combiner set-up gave about 20x on llvmpipe; real GPUs now spend about 0.05 ms.
+3. **Movies:** XMV frames are YUY2 (fmt 0x24) 640x480 linear textures, drawn into an off-screen RT that is then drawn onto the 1280x480 (2x horizontal AA) back buffer.
+   - Working the picture's shape out from the surface's AA state made the movies stretch and squish. The fix: always show 4:3.
+   - Text over the movies was invisible because DXT text was sampled with texel coordinates. Pitch only applies to linear formats.
+4. **Sound effects were garbage (white noise, about 30% clipped, DC offset) because of memory aliasing.**
+   - The game makes a **31 MB contiguous pool first**. Without `RECOMP_CONTIG_AVOID_IMAGE`, the toolkit placed it at physical 0x01000000, **overlapping the end of the XBE's .data/BSS** (which runs to 0x01665798).
+   - The level sound banks (`*.sbk`, Xbox ADPCM, mostly 16 kHz, 36-byte mono blocks) are loaded into BSS at about 0x013E9xxx. The APU resolved those physical numbers to the contiguous window, read zeros, and the ADPCM decoder turned the zeros into noise.
+   - The menu was silent before New Game because the front-end bank isn't playing in the overlap.
+   - The fix: `RECOMP_CONTIG_AVOID_IMAGE=1`. The pool now sits at 0x81666000. The same fix brought the level's buildings back, because vertex data was in the overlap too.
+5. **The streamed voices** (music, movie audio, dialogue; fmt A981E0E6 and similar) were always clean. The effects are non-stream ADPCM (fmt A000E041) at a rate of about 3, meaning 16 kHz played at 48 kHz.
+6. **The mixbins FoB uses:** 0/1 (front), 2 (centre, a little), 6/7 (3D crosstalk) and 10 (reverb send, a little). The toolkit's "sum every bin" default is fine for this game.
+7. **The level uses vertex programs, not the fixed-function pipeline.**
+   - Ash's program is skinned: 3 bones via `a0`-relative constants `c[a0.x+96..98]`.
+   - Characters are lit by 2 directional lights plus ambient (c135 to c139).
+   - World geometry passes the vertex colour straight through (`oD0 = v2`).
+   - A projected "light pool" program uses c146 to c149 and `rcp` (a texgen emulated in the shader).
+8. **Widescreen** (`RECOMP_VIDEO_WIDESCREEN`) crashes at the first `FONTS.XMF` read. The game probably loads different assets in 16:9; not investigated.
+9. **Earlier bring-up** (see the Technical Notes doc): case-insensitive paths, TITLE_KEVENTS, the D3D_BlockOnTime semaphore hook, APU and USB traps on x86-64, `xbox_OhciInit`, oPos w = 1, the pad script hold length.
+10. **XboxXBERecomp** was evaluated and rejected: no XDK 5233 signatures; useful only as a reference.
+
+---
+
+## 6. Test switches (`pc-build\debug.ini`, section `[debug]`)
+
+The file currently contains `fob_depth_clip = 0`, `dump_dir`/`dump_every = 600`, `fob_tex_dump`, and `draw_log = 1`. **Clear these before handing a build to anyone else.** The user disliked thousands of BMPs, so keep `dump_every` large.
+
+Useful switches:
+- `recomp_apu_trace`, `recomp_apu_adpcm_trace`, `recomp_apu_binstats`
+- `recomp_audio_wav` / `recomp_audio_wav_secs`: record exactly what the game sends to Windows.
+- `recomp_apu_voice_dump = all` with `recomp_apu_voice_dump_file`: one raw int16 stereo 48 kHz file per voice.
+- `recomp_ffp_trace`, `recomp_vsh_dump`
+- `fob_*` (§3)
+
+The device shell can't delete files without permission. Overwrite in place, or ask the user before deleting.
+
+---
+
+## 7. How the user works
+
+- **Tests on his own Windows PC:** fullscreen, about 2560x1600, NVIDIA. He reports in short messages ("done", "still dark") and is quick to run tests. Ask for focused runs: say exactly what to do and how long, then read `log.txt` and `dumps\` yourself through the device bridge.
+- **Usage limits reset around 21:10 local time (America/Chicago).** When he says he's about to run out, ship whatever works.
+- **Wants:**
+  - Killers' Heaven credit everywhere.
+  - The **grey splash style**.
+  - No "PC" in credit lines.
+  - Free distribution eventually, possibly after contacting the rights holders.
+  - One **Evil Dead Collection** launcher for all the games in the end.
+- **Don't touch his HttK folder.** Change HttK through its repo, on a branch, with a PR.
+
+---
+
+## 8. The collection plan
+
+- **One launcher**, "The Evil Dead Collection", Killers' Heaven branded, with a game picker: Hail to the King, Fistful of Boomstick, later Regeneration and the PS2 version.
+- **Shared pieces:** settings pages, bring-your-own-copy setup with SHA-1 checks, credits, packaging, and the splash (`tools/make_splash.py` exists in both repos; keep them the same).
+- **Each game keeps its own engine and settings file.** Keep FoB's launcher code generic so it can become the collection launcher.
+
+---
+
+## 9. Distribution and legal (see `claude/distribution-plan.md`)
+
+- **No game data ever** in a repo or release. Generated code stays out of the repo.
+- **Bring your own copy:** the player supplies their own files.
+- **Free, non-commercial**, with the "not affiliated" disclaimer. Trademarks only to say which game it works with.
+- **Open decisions (the user's call):**
+  - **Ship the exe, or build it on the player's PC.** The exe contains the game's code, recompiled.
+  - **LGPL.** The xboxrecomp APU and NV2A register code comes from xemu and is LGPL-2.1, and it's currently **linked statically**. Move it into a DLL or ship the object files for relinking before any release.
+- The DSI Recomp project (`killersheaven/ds-ignition-recomp`) is the user's working example of this process; its handoff is in the user's other project.
+
+---
+
+## 10. Next steps
+
+1. **Read the 175 texture dumps and the draw log** from the user's PC, then fix the black ground and the flat walls.
+2. **Merge HttK PR #2** (the user's call), then regenerate HttK's HD legal-screen texture without "PC". That needs the original texture from the disc.
+3. **The attract-demo hang.**
+4. **Keyboard glyphs.**
+5. **Widescreen.**
+6. **Update the Technical Notes doc** with §5.2 to §5.7.
+7. **Release packaging** per §9: the LGPL DLL split, a SHA-1 list from the Redump ISO, and a setup step.
