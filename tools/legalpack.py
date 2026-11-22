@@ -33,7 +33,8 @@ LINES = [
     "Developed by VIS.  VIS is a trademark of VIS Entertainment plc.  THQ and the",
     "THQ logo are registered trademarks of THQ Inc. All rights reserved.",
 ]
-CREDIT = "Unofficial recompilation © 2026 Killers’ Heaven."
+CREDIT = ["Unofficial recompilation © 2026 ", "Killers’ Heaven", "."]   # the middle part in red
+RED = (200, 24, 20)                           # the red of the Killers' Heaven logo, a touch lighter for the dark page
 TEXT_BOX = (55, 95, 600, 350)                 # x0, y0, x1, y1 of the text block
 INK = (226, 224, 216)
 SMALL = 0.74                                  # small capitals, relative to capitals
@@ -185,15 +186,21 @@ def main():
         draw(ink, x0 * S, (base + 1) * S, text, usual if track is None else track)
     pitch = float(np.median(np.diff([m[1] for m in metrics]))) * S
     cbase = (metrics[-1][1] + 1) * S + pitch * 1.45
-    cw = width(CREDIT, usual)
-    draw(ink, (W * S - cw) / 2, cbase, CREDIT, usual)
+    red = Image.new("L", (W * S, H * S), 0)
+    x = (W * S - width("".join(CREDIT), usual)) / 2
+    for i, part in enumerate(CREDIT):
+        draw(red if i == 1 else ink, x, cbase, part, usual)
+        x += width(part, usual) + usual
 
-    shadow = ink.filter(ImageFilter.GaussianBlur(S * 1.2))
+    both = Image.fromarray(np.maximum(np.array(ink), np.array(red)))
+    shadow = both.filter(ImageFilter.GaussianBlur(S * 1.2))
     out = np.array(bg, np.float32)
     sh = np.array(shadow, np.float32)[..., None] / 255.0
     out = out * (1 - 0.55 * sh)
     a = np.array(ink, np.float32)[..., None] / 255.0
     out = out * (1 - a) + np.array(INK, np.float32) * a
+    a = np.array(red, np.float32)[..., None] / 255.0
+    out = out * (1 - a) + np.array(RED, np.float32) * a
     img = np.concatenate([np.clip(out + 0.5, 0, 255).astype(np.uint8), np.full((H * S, W * S, 1), 255, np.uint8)], 2)
 
     name = "%016X_%dx%d.png" % (hash_bytes(raw), W, H)
