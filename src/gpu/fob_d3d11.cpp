@@ -146,6 +146,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             apply_fullscreen(h, !g_is_fullscreen);
             return 0;
         }
+        if (w == VK_F4 && (l & (1 << 29))) {              /* Alt+F4 */
+            ExitProcess(0);
+            return 0;
+        }
         /* fall through: Alt-held keys still drive the pad */
     case WM_KEYDOWN:
         if (w == VK_F11) { apply_fullscreen(h, !g_is_fullscreen); return 0; }
@@ -583,6 +587,7 @@ static void dump_frame(ID3D11Texture2D *bb)
         if (every < 1) every = 1;
     }
     if (!dir || !*dir || g_frame % (uint32_t)every) return;
+    CreateDirectoryA(dir, NULL);
     bb->GetDesc(&d);
     if (!stage || sw != d.Width || sh != d.Height) {
         SAFE_RELEASE(stage);

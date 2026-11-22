@@ -85,6 +85,16 @@ static void apply(const char *sec, const char *key, const char *val)
         else if (!strcmp(key, "data") && *val) {
             strncpy(s_data_dir, val, sizeof s_data_dir - 1);
         }
+    } else if (!strcmp(sec, "debug")) {          /* debug.ini: troubleshooting only */
+        if (!strcmp(key, "dump_dir"))        put("FOB_DUMP_DIR", val);
+        else if (!strcmp(key, "dump_every")) put("FOB_DUMP_EVERY", val);
+        else if (!strcmp(key, "draw_log") && truthy(val)) put("FOB_DRAW_LOG", "1");
+        else {                                   /* any other switch, by its name */
+            char up[96]; size_t i;
+            for (i = 0; key[i] && i < sizeof up - 1; i++) up[i] = (char)toupper((unsigned char)key[i]);
+            up[i] = 0;
+            put(up, val);
+        }
     } else if (!strcmp(sec, "audio")) {
         if (!strcmp(key, "enabled") && !truthy(val)) put("RECOMP_AUDIO_OFF", "1");
     } else if (!strcmp(sec, "keyboard")) {
@@ -104,6 +114,24 @@ static void apply(const char *sec, const char *key, const char *val)
 
 /* Where settings.ini lives: next to the executable (Windows), else the
  * current folder. */
+static FILE *open_named(const char *name)
+{
+#ifdef _WIN32
+    char path[MAX_PATH + 32];
+    DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
+    if (n && n < MAX_PATH) {
+        char *slash = strrchr(path, '\\');
+        if (slash) {
+            FILE *f;
+            strcpy(slash + 1, name);
+            if ((f = fopen(path, "r")) != NULL)
+                return f;
+        }
+    }
+#endif
+    return fopen(name, "r");
+}
+
 static FILE *open_settings(void)
 {
 #ifdef _WIN32
@@ -122,16 +150,25 @@ static FILE *open_settings(void)
     return fopen("settings.ini", "r");
 }
 
+static int parse(FILE *f);
+
 void fob_load_settings(void)
 {
+    FILE *f;
     fprintf(stderr, "Evil Dead: A Fistful of Boomstick - native PC port " FOB_VERSION_STR "\n"
                     "Unofficial PC recompilation (c) 2026 Killers' Heaven\n");
-    FILE *f = open_settings();
+    if ((f = open_named("debug.ini")) != NULL) {     /* read first: it wins */
+        fprintf(stderr, "[settings] %d values from debug.ini\n", parse(f));
+    }
+    if ((f = open_settings()) != NULL)
+        fprintf(stderr, "[settings] %d values from settings.ini\n", parse(f));
+}
+
+static int parse(FILE *f)
+{
     char line[1024], sec[64] = "";
     int n = 0;
 
-    if (!f)
-        return;
     while (fgets(line, sizeof line, f)) {
         char *s = trim(line), *eq, *c;
         if (!*s || *s == ';' || *s == '#')
@@ -158,5 +195,5 @@ void fob_load_settings(void)
         }
     }
     fclose(f);
-    fprintf(stderr, "[settings] %d values from settings.ini\n", n);
+    return n;
 }

@@ -17,6 +17,82 @@ index 8ae9b20..76aeccc 100644
      /* Try XAudio2 first (lower latency) */
      if (xa2_init()) {
          /* Pacing marks in samples (xa2_pacing_marks): high is all the
+diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
+index bd36f2a..82abdbe 100644
+--- a/src/apu/apu_dsp.c
++++ b/src/apu/apu_dsp.c
+@@ -23,6 +23,8 @@
+  */
+ 
+ #include "apu_state.h"
++#include <math.h>
++#include "apu.h"
+ #include "fpconv.h"
+ 
+ #include <stdlib.h>
+@@ -109,7 +111,7 @@ static int mcpx_apu_mixdown_all(void)
+     static int on = -1;
+     if (on < 0) {
+         const char *e = getenv("RECOMP_APU_MIXDOWN_ALL");
+-        on = (e && *e) ? (atoi(e) != 0) : 1;
++        on = (e && *e) ? atoi(e) : 1;
+     }
+     return on;
+ }
+@@ -248,6 +250,33 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+ 
+     int off = (d->ep_frame_div % 8) * NUM_SAMPLES_PER_FRAME;
+ 
++    /* RECOMP_APU_BINSTATS=1: the level in each mixbin, every 5 s, to see
++     * which bins a title routes to. */
++    {
++        static int on = -1;
++        static double e2[NUM_MIXBINS], pk[NUM_MIXBINS];
++        static unsigned frames;
++        if (on < 0) on = apu_env_on("RECOMP_APU_BINSTATS");
++        if (on) {
++            for (int b = 0; b < NUM_MIXBINS; ++b)
++                for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
++                    double v = mixbins[b][i];
++                    e2[b] += v * v;
++                    if (fabs(v) > pk[b]) pk[b] = fabs(v);
++                }
++            if (++frames >= 7500) {
++                fprintf(stderr, "[APU-BINS] rms/peak:");
++                for (int b = 0; b < NUM_MIXBINS; ++b)
++                    if (pk[b] > 0)
++                        fprintf(stderr, " %d=%.3f/%.2f", b,
++                                sqrt(e2[b] / (frames * (double)NUM_SAMPLES_PER_FRAME)), pk[b]);
++                fprintf(stderr, "\n");
++                memset(e2, 0, sizeof e2); memset(pk, 0, sizeof pk);
++                frames = 0;
++            }
++        }
++    }
++
+     if (d->monitor.point != MCPX_APU_DEBUG_MON_VP) {
+         for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+             /* Bins 2..31 used to be computed and then dropped on the floor.
+@@ -278,7 +307,18 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+              * counts. This is not what a real EP does; it is the cheapest
+              * mixdown that stops discarding audio. */
+             float left, right;
+-            if (mcpx_apu_mixdown_all()) {
++            if (mcpx_apu_mixdown_all() == 2) {
++                /* RECOMP_APU_MIXDOWN_ALL=2: a speaker downmix of the XDK's
++                 * output bins only. 0/1 front, 2 centre, 3 LFE, 4/5 back,
++                 * 6-9 the crosstalk (3D) pairs. Bin 10 (I3DL2 reverb send)
++                 * and 11+ (FX sends) are inputs to the GP's effects, which
++                 * are not modelled: summing them in plays the same sound
++                 * again at full level for every send, which clips. */
++                left  = mixbins[0][i] + 0.7071f * mixbins[2][i] + 0.5f * mixbins[3][i]
++                      + mixbins[4][i] + mixbins[6][i] + mixbins[8][i];
++                right = mixbins[1][i] + 0.7071f * mixbins[2][i] + 0.5f * mixbins[3][i]
++                      + mixbins[5][i] + mixbins[7][i] + mixbins[9][i];
++            } else if (mcpx_apu_mixdown_all()) {
+                 left = 0.0f;
+                 right = 0.0f;
+                 for (int b = 0; b < NUM_MIXBINS; ++b) {
 diff --git a/src/input/keyboard.c b/src/input/keyboard.c
 index 99ffa12..bd497c1 100644
 --- a/src/input/keyboard.c
@@ -225,7 +301,7 @@ index 4d4710f..5f5d7e5 100644
       * (interval 1 with IMMEDIATE), which flips at once when it is late. */
      if (h->edge && !immediate && (int32_t)(count + 1u - h->target) > 0)
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..b7a2bfb 100644
+index 57e8f8e..ae55028 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -794,7 +794,7 @@ void nv2a_backend_register(const Nv2aBackend *backend)
@@ -246,7 +322,44 @@ index 57e8f8e..b7a2bfb 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -2163,6 +2163,21 @@ static int s_xf_no_tex;
+@@ -1949,6 +1949,36 @@ static int lit_color(uint32_t index, float out[4])
+     uint32_t mask = s_reg[0x03BC / 4], colmat = s_reg[0x0298 / 4];
+     int i, have_vc;
+ 
++    /* RECOMP_FFP_TRACE=1: each distinct lighting set-up once. */
++    {
++        static int tr = -1;
++        static uint32_t seen[64][6];
++        static int nseen;
++        if (tr < 0) tr = getenv("RECOMP_FFP_TRACE") != NULL;
++        if (tr && nseen < 64) {
++            uint32_t k[6] = { s_reg[0x0314 / 4], mask, colmat, s_reg[0x03B8 / 4],
++                              (s_gpu.attr[2].size) | (s_gpu.attr[3].size << 8) | (s_gpu.attr[4].size << 16),
++                              s_reg[0x0290 / 4] };
++            int j, dup = 0;
++            for (j = 0; j < nseen; j++) if (!memcmp(seen[j], k, sizeof k)) { dup = 1; break; }
++            if (!dup) {
++                memcpy(seen[nseen++], k, sizeof k);
++                fprintf(stderr, "[FFP] light_en %u mask %04X colmat %08X spec_en %u attrs n%u d%u s%u reg290 %08X"
++                        " | amb %.2f %.2f %.2f",
++                        k[0], k[1], k[2], k[3], k[4] & 0xFF, (k[4] >> 8) & 0xFF, k[4] >> 16, k[5],
++                        reg_f(0x0A10), reg_f(0x0A14), reg_f(0x0A18));
++                for (j = 0; j < NV_LIGHTS; j++) {
++                    uint32_t kind = (mask >> (2 * j)) & 3, bb = 0x1000 + (uint32_t)j * 0x80;
++                    if (kind)
++                        fprintf(stderr, " | L%d k%u amb %.2f %.2f %.2f dif %.2f %.2f %.2f range %.1f att %.3f %.3f %.4f",
++                                j, kind, reg_f(bb), reg_f(bb + 4), reg_f(bb + 8),
++                                reg_f(bb + 0x0C), reg_f(bb + 0x10), reg_f(bb + 0x14),
++                                reg_f(bb + 0x24), reg_f(bb + 0x68), reg_f(bb + 0x6C), reg_f(bb + 0x70));
++                }
++                fprintf(stderr, "\n");
++            }
++        }
++    }
+     if (!s_reg[0x0314 / 4] || !s_gpu.attr[2].size)
+         return 0;
+     if (!fetch_attr(&s_gpu.attr[0], index, pos)
+@@ -2163,6 +2193,21 @@ static int s_xf_no_tex;
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
  
@@ -268,7 +381,7 @@ index 57e8f8e..b7a2bfb 100644
  static Nv2aVertex *backend_slot(void)
  {
      if (!s_bverts
-@@ -2203,6 +2218,57 @@ static void backend_flush(int textured)
+@@ -2203,6 +2248,57 @@ static void backend_flush(int textured)
          return;
      current_surface(&surf);
      current_render_state(&rs);
@@ -326,7 +439,7 @@ index 57e8f8e..b7a2bfb 100644
      batch.vertices = s_bverts;
      batch.count = s_bcount;
      batch.texture = NULL;
-@@ -2248,6 +2314,29 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
+@@ -2248,6 +2344,29 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
              && fetch_texcoord(i1, uv[1])
              && fetch_texcoord(i2, uv[2]);
  
@@ -356,7 +469,7 @@ index 57e8f8e..b7a2bfb 100644
      if (backend_draws()) {                 /* a back end rasterises */
          Nv2aVertex *o = backend_slot();
          const uint32_t ix[3] = { i0, i1, i2 };
-@@ -3070,6 +3159,44 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3070,6 +3189,44 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
      T.a = a; T.b = b; T.c = c;
      if (T.bpp != 4 && T.bpp != 2)
          return;
@@ -401,7 +514,7 @@ index 57e8f8e..b7a2bfb 100644
      if (a[3] <= 0.0f || b[3] <= 0.0f || c[3] <= 0.0f) {
          s_gpu.tris_behind++;
          return;
-@@ -4545,7 +4672,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4545,7 +4702,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                                                 : s_gpu.color_offset;
              uint32_t pitch = s_gpu.drawn_offset ? s_gpu.drawn_pitch
                                                  : s_gpu.pitch;
@@ -413,7 +526,7 @@ index 57e8f8e..b7a2bfb 100644
                  xbox_FramebufferWindowSet(dma_resolve(done), pitch);
                  xbox_FramebufferWindowSetAA(s_gpu.aa_sy > 1.5f ? 2 : 1);
                  xbox_FramebufferWindowPresent(dma_resolve(done), pitch);
-@@ -4891,7 +5021,9 @@ void nv2a_pb_exec_report(void)
+@@ -4891,7 +5051,9 @@ void nv2a_pb_exec_report(void)
          /* Frames per second of guest time, from flips between reports. */
          static uint32_t last_flips;
          static unsigned long last_ms;
