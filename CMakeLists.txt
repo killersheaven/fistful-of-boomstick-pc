@@ -61,6 +61,14 @@ add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 # time, so a newly generated file (an extra chunk, recomp_stubs_unresolved.c)
 # is silently left out of the build and shows up as unresolved externals.
 file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
+# The generated code is machine-written: every flag test is "if ((_fa == 0))"
+# and some helper macros are defined twice, which Clang warns about hundreds
+# of times per file. Those warnings say nothing about the game, so they are
+# off for the generated files only.
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set_source_files_properties(${RECOMP_GEN_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-Wno-parentheses-equality;-Wno-macro-redefined")
+endif()
 
 # Core game sources
 set(GAME_SOURCES
