@@ -40,6 +40,13 @@ if(NOT EXISTS "${XBOXRECOMP_DIR}/CMakeLists.txt")
         "or set the XBOXRECOMP environment variable.")
 endif()
 
+# The LGPL code the toolkit took from xemu (the APU and the NV2A register
+# core) is built as its own library, xboxrecomp_lgpl.dll, which sits next to
+# the game. See docs/LICENSING.md.
+option(FOB_LGPL_SHARED "LGPL code in its own DLL (off: linked in, for testing only)" ON)
+set(XBOXRECOMP_LGPL_SHARED ${FOB_LGPL_SHARED} CACHE BOOL "" FORCE)
+set(XBOXRECOMP_LGPL_HOST "${PROJECT_NAME}.exe" CACHE STRING "" FORCE)
+
 # Add xboxrecomp as a subdirectory -- this builds all 6 runtime libraries
 # and provides the 'xboxrecomp' umbrella target to link against.
 add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
@@ -73,8 +80,9 @@ add_executable(${PROJECT_NAME}
     ${RECOMP_GEN_SOURCES}
 )
 
-# Link against the xboxrecomp umbrella target (all 6 runtime libraries)
-target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
+# The toolkit's runtime libraries, plus the LGPL library and the exports it
+# calls back into (xboxrecomp/src/lgpl/CMakeLists.txt).
+xboxrecomp_link_game(${PROJECT_NAME})
 
 # Include paths for generated recomp headers
 target_include_directories(${PROJECT_NAME} PRIVATE

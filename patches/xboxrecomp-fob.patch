@@ -1,8 +1,85 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6138405..bb7a11f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,7 +22,9 @@ add_compile_definitions(
+     NOMINMAX
+ )
+ 
+-# Option to build examples
++# The LGPL code from xemu as its own shared library (src/lgpl/CMakeLists.txt).
++option(XBOXRECOMP_LGPL_SHARED "Build the xemu-derived LGPL code as a separate shared library" OFF)
++set(XBOXRECOMP_LGPL_HOST "" CACHE STRING "With XBOXRECOMP_LGPL_SHARED on Windows: the game exe's file name")
+ 
+ # ── Runtime Libraries ─────────────────────────────────────────
+ 
+@@ -60,6 +62,9 @@ add_subdirectory(src/nv2a)
+ # drives these registers directly, so a pad only exists if they do.
+ add_subdirectory(src/usb)
+ 
++# The LGPL library, when XBOXRECOMP_LGPL_SHARED is on; also xboxrecomp_link_game().
++add_subdirectory(src/lgpl)
++
+ # Input: Xbox gamepad → XInput
+ add_subdirectory(src/input)
+ 
+diff --git a/src/apu/CMakeLists.txt b/src/apu/CMakeLists.txt
+index 7e96f14..fe421f2 100644
+--- a/src/apu/CMakeLists.txt
++++ b/src/apu/CMakeLists.txt
+@@ -5,10 +5,20 @@
+ # Global Processor (GP): Stub - effects bypass
+ # Encode Processor (EP): Stub - direct mixbin passthrough
+ 
++# apu_core.c, apu_vp.c and apu_dsp.c are the LGPL code from xemu. With
++# XBOXRECOMP_LGPL_SHARED they go into the separate xboxrecomp_lgpl library
++# instead (src/lgpl/), and this archive keeps only the MIT files.
++set(XBOX_APU_LGPL_SOURCES apu_core.c apu_vp.c apu_dsp.c)
++list(TRANSFORM XBOX_APU_LGPL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
++set(XBOX_APU_LGPL_SOURCES "${XBOX_APU_LGPL_SOURCES}" PARENT_SCOPE)
++if(XBOXRECOMP_LGPL_SHARED)
++    set(_apu_lgpl "")
++else()
++    set(_apu_lgpl ${XBOX_APU_LGPL_SOURCES})
++endif()
++
+ add_library(xbox_apu STATIC
+-    apu_core.c
+-    apu_vp.c
+-    apu_dsp.c
++    ${_apu_lgpl}
+     apu_mmio_hook.c
+     apu_xaudio2.c
+     apu_sdl2.c
 diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
-index 8ae9b20..76aeccc 100644
+index 8ae9b20..543fc49 100644
 --- a/src/apu/apu_core.c
 +++ b/src/apu/apu_core.c
-@@ -530,6 +530,14 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
+@@ -247,8 +247,23 @@ extern void xbox_IrqNoteUngated(int line);
+ #else
+ #  define APU_TLS __thread
+ #endif
++#ifdef XBOXRECOMP_LGPL_SHARED
++/* Built as its own library (src/lgpl/): the guest registers are the
++ * executable's thread-locals, which a library cannot import, so they are
++ * reached through xbr_guest_reg(). Each use is this thread's copy. */
++#include "../kernel/guest_reg_access.h"
++#define g_eax     (*xbr_guest_reg(XBR_GREG_EAX))
++#define g_ecx     (*xbr_guest_reg(XBR_GREG_ECX))
++#define g_edx     (*xbr_guest_reg(XBR_GREG_EDX))
++#define g_ebx     (*xbr_guest_reg(XBR_GREG_EBX))
++#define g_esp     (*xbr_guest_reg(XBR_GREG_ESP))
++#define g_esi     (*xbr_guest_reg(XBR_GREG_ESI))
++#define g_edi     (*xbr_guest_reg(XBR_GREG_EDI))
++#define g_fs_base (*xbr_guest_reg(XBR_GREG_FS_BASE))
++#else
+ extern APU_TLS uint32_t g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi;
+ extern APU_TLS uint32_t g_fs_base;
++#endif
+ 
+ /* Call the connected service routine while the line is up, from the frame
+  * thread, the way the OHCI model delivers USB interrupts (ohci_call_isr):
+@@ -530,6 +545,14 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
              apu_wav_open(wav, secs ? atof(secs) : 0.0);
      }
  
@@ -249,6 +326,80 @@ index 5175387..b5706ba 100644
      if (dwPort == 0)
          keyboard_merge(pState);
  
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 84634eb..67e1d28 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -22,6 +22,7 @@ set(KERNEL_SOURCES
+     kernel_thunks.c
+     kernel_bridge.c
+     xbox_memory_layout.c
++    guest_reg_access.c
+     guest_vmem.c
+     icall_feedback.c
+     recomp_trace.c
+diff --git a/src/kernel/guest_reg_access.c b/src/kernel/guest_reg_access.c
+new file mode 100644
+index 0000000..58c4520
+--- /dev/null
++++ b/src/kernel/guest_reg_access.c
+@@ -0,0 +1,24 @@
++/*
++ * Guest register access from outside the executable (MIT, part of xboxrecomp).
++ * See guest_reg_access.h.
++ */
++#include "guest_reg_access.h"
++#include "xbox_memory_layout.h"     /* RECOMP_TLS */
++
++extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_ebx, g_esp, g_esi, g_edi;
++extern RECOMP_TLS uint32_t g_fs_base;
++
++uint32_t *xbr_guest_reg(int which)
++{
++    switch (which) {
++    case XBR_GREG_EAX:     return &g_eax;
++    case XBR_GREG_ECX:     return &g_ecx;
++    case XBR_GREG_EDX:     return &g_edx;
++    case XBR_GREG_EBX:     return &g_ebx;
++    case XBR_GREG_ESP:     return &g_esp;
++    case XBR_GREG_ESI:     return &g_esi;
++    case XBR_GREG_EDI:     return &g_edi;
++    case XBR_GREG_FS_BASE: return &g_fs_base;
++    default:               return 0;
++    }
++}
+diff --git a/src/kernel/guest_reg_access.h b/src/kernel/guest_reg_access.h
+new file mode 100644
+index 0000000..7a1f720
+--- /dev/null
++++ b/src/kernel/guest_reg_access.h
+@@ -0,0 +1,26 @@
++/*
++ * Guest register access from outside the executable (MIT, part of xboxrecomp).
++ *
++ * The recompiled code keeps the guest's x86 registers in thread-local
++ * globals (g_eax ... g_fs_base, see xbox_memory_layout.c). Thread-local
++ * variables cannot be imported from another module on Windows, so code built
++ * into a separate shared library -- the LGPL library, see src/lgpl/ -- reaches
++ * them through this function instead. It returns the address of the calling
++ * thread's copy, which stays valid for as long as that thread runs.
++ */
++#pragma once
++#include <stdint.h>
++
++enum xbr_guest_reg {
++    XBR_GREG_EAX, XBR_GREG_ECX, XBR_GREG_EDX, XBR_GREG_EBX,
++    XBR_GREG_ESP, XBR_GREG_ESI, XBR_GREG_EDI, XBR_GREG_FS_BASE,
++    XBR_GREG_COUNT
++};
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++uint32_t *xbr_guest_reg(int which);
++#ifdef __cplusplus
++}
++#endif
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
 index 87788ed..382093d 100644
 --- a/src/kernel/nv2a_backend.h
@@ -606,6 +757,202 @@ index 0f1c02e..cc6c317 100644
      (void)old;
      g_ac97_hsize = (size_t)sysconf(_SC_PAGESIZE);
      if (g_ac97_hsize < AC97_TRAP_BYTES)
+diff --git a/src/lgpl/CMakeLists.txt b/src/lgpl/CMakeLists.txt
+new file mode 100644
+index 0000000..6080a89
+--- /dev/null
++++ b/src/lgpl/CMakeLists.txt
+@@ -0,0 +1,109 @@
++# xboxrecomp_lgpl: the code taken from xemu, as its own shared library.
++#
++# The MCPX APU core, voice processor and DSP and the NV2A register core are
++# LGPL-2.1-or-later (see NOTICE). Built into the game statically, every copy
++# of the game would have to come with a way to relink it. Built as a separate
++# library -- xboxrecomp_lgpl.dll on Windows, libxboxrecomp_lgpl.so elsewhere --
++# a player can swap in their own build of these files and nothing else changes.
++# Everything else stays in the executable under its own licence.
++#
++# The library and the game call each other both ways. The library's exports
++# need nothing (the linker exports all of them). For the other direction the
++# executable exports what host_exports.def.in lists, and on Windows the
++# library links against an import library made from that list before the
++# executable exists, which breaks the cycle.
++#
++# A game turns this on with XBOXRECOMP_LGPL_SHARED=ON and, after creating its
++# executable, calls  xboxrecomp_link_game(<target>)  -- which also works with
++# the option off, so a game can call it unconditionally.
++
++set(XBOXRECOMP_LGPL_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE INTERNAL "")
++
++if(XBOXRECOMP_LGPL_SHARED)
++    if(WIN32 AND NOT XBOXRECOMP_LGPL_HOST)
++        message(FATAL_ERROR "XBOXRECOMP_LGPL_SHARED needs XBOXRECOMP_LGPL_HOST, "
++                            "the game executable's file name (e.g. mygame.exe)")
++    endif()
++
++    add_library(xboxrecomp_lgpl SHARED
++        ${XBOX_APU_LGPL_SOURCES}
++        ${XBOX_NV2A_LGPL_SOURCES}
++    )
++    target_compile_definitions(xboxrecomp_lgpl PRIVATE XBOXRECOMP_LGPL_SHARED)
++    target_include_directories(xboxrecomp_lgpl PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/../apu
++        ${CMAKE_CURRENT_SOURCE_DIR}/../nv2a
++        ${CMAKE_CURRENT_SOURCE_DIR}/..)
++    target_link_libraries(xboxrecomp_lgpl PRIVATE platform)
++    # No "lib" prefix, so the file is xboxrecomp_lgpl.dll / .so on every platform.
++    set_target_properties(xboxrecomp_lgpl PROPERTIES PREFIX "")
++    if(NOT MSVC)
++        target_compile_options(xboxrecomp_lgpl PRIVATE -O2)
++    endif()
++
++    if(WIN32)
++        configure_file(host_exports.def.in
++                       ${CMAKE_CURRENT_BINARY_DIR}/host_exports.def @ONLY)
++        set(_def ${CMAKE_CURRENT_BINARY_DIR}/host_exports.def)
++        set(_implib ${CMAKE_CURRENT_BINARY_DIR}/libxboxrecomp_lgpl_host.a)
++        set(XBOXRECOMP_LGPL_HOST_DEF "${_def}" CACHE INTERNAL "")
++        if(MSVC)
++            add_custom_command(OUTPUT ${_implib}
++                COMMAND lib /nologo /machine:x64 /def:${_def} /out:${_implib}
++                DEPENDS ${_def})
++        else()
++            # llvm-dlltool / dlltool beside the compiler
++            get_filename_component(_ccdir "${CMAKE_C_COMPILER}" DIRECTORY)
++            find_program(XBOXRECOMP_DLLTOOL NAMES llvm-dlltool x86_64-w64-mingw32-dlltool dlltool
++                         HINTS "${_ccdir}" REQUIRED)
++            add_custom_command(OUTPUT ${_implib}
++                COMMAND ${XBOXRECOMP_DLLTOOL} -m i386:x86-64 -d ${_def} -l ${_implib}
++                DEPENDS ${_def})
++        endif()
++        add_custom_target(xboxrecomp_lgpl_host_implib DEPENDS ${_implib})
++        add_dependencies(xboxrecomp_lgpl xboxrecomp_lgpl_host_implib)
++        target_link_libraries(xboxrecomp_lgpl PRIVATE ${_implib} kernel32 winmm ole32)
++        if(MINGW)
++            # The CRT the library needs, inside the library: only ucrtbase.dll
++            # (part of Windows) is shared with the game.
++            target_link_options(xboxrecomp_lgpl PRIVATE -static -static-libgcc)
++        endif()
++    else()
++        # ELF: the symbols resolve against the executable at load time, which
++        # exports them (ENABLE_EXPORTS, set by xboxrecomp_link_game).
++        target_link_libraries(xboxrecomp_lgpl PRIVATE m)
++    endif()
++endif()
++
++# Link a game executable against the toolkit. With XBOXRECOMP_LGPL_SHARED it
++# also exports what the LGPL library calls back into and puts the library
++# next to the executable.
++function(xboxrecomp_link_game target)
++    target_link_libraries(${target} PRIVATE xboxrecomp)
++    if(XBOXRECOMP_LGPL_SHARED)
++        target_link_libraries(${target} PRIVATE xboxrecomp_lgpl)
++        if(WIN32)
++            get_target_property(_name ${target} OUTPUT_NAME)
++            if(NOT _name)
++                set(_name ${target})
++            endif()
++            if(NOT "${_name}.exe" STREQUAL "${XBOXRECOMP_LGPL_HOST}")
++                message(FATAL_ERROR "XBOXRECOMP_LGPL_HOST is '${XBOXRECOMP_LGPL_HOST}' "
++                                    "but the game executable is '${_name}.exe'")
++            endif()
++            # The .def as a link input exports its list from the exe (lld, ld, link).
++            if(MSVC)
++                target_link_options(${target} PRIVATE "/DEF:${XBOXRECOMP_LGPL_HOST_DEF}")
++            else()
++                target_link_options(${target} PRIVATE "${XBOXRECOMP_LGPL_HOST_DEF}")
++            endif()
++            set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${XBOXRECOMP_LGPL_HOST_DEF})
++        else()
++            set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
++        endif()
++        # Same folder as the game, so it is found at start-up.
++        set_target_properties(xboxrecomp_lgpl PROPERTIES
++            RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:${target}>
++            LIBRARY_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:${target}>)
++    endif()
++endfunction()
+diff --git a/src/lgpl/host_exports.def.in b/src/lgpl/host_exports.def.in
+new file mode 100644
+index 0000000..904bda5
+--- /dev/null
++++ b/src/lgpl/host_exports.def.in
+@@ -0,0 +1,53 @@
++; What the LGPL library (xboxrecomp_lgpl) calls back into the game executable for.
++; Generated by CMake from src/lgpl/host_exports.def.in; LIBRARY is the game's exe.
++;
++; The library's own exports need no list: the linker exports all of them.
++; This list is the other direction, and it is checked at build time: a symbol
++; the library needs and this file lacks fails the library's link by name.
++; DATA marks variables (imported through a pointer, not called).
++LIBRARY @XBOXRECOMP_LGPL_HOST@
++EXPORTS
++    ; guest CPU state (kernel/guest_reg_access.c, xbox_memory_layout.c)
++    xbr_guest_reg
++    recomp_lookup
++    g_xbox_image_lo      DATA
++    g_xbox_image_hi      DATA
++    g_xbox_map_size      DATA
++    g_xbox_stack_base    DATA
++    g_xbox_total_ram     DATA
++    ; memory map
++    xbox_ContiguousAllocatedBytes
++    xbox_ContiguousPageMap
++    xbox_PhysRamAlias
++    xbox_PhysRamNamedAt
++    xbox_worker_stack_alloc
++    xbox_worker_stack_free
++    xbox_AllocThreadTib
++    ; interrupts and the one-CPU gate (kernel_hal.c)
++    xbox_GetConnectedInterrupt
++    xbox_IrqlBlocksInterrupts
++    xbox_IrqlEnterInterrupt
++    xbox_IrqlLeaveInterrupt
++    xbox_DispatchGateOn
++    xbox_DispatchGateTryEnter
++    xbox_DispatchGateLeave
++    xbox_IrqSafePointsOn
++    xbox_IrqSetHandler
++    xbox_IrqPost
++    xbox_IrqNoteUngated
++    ; audio output and capture (apu/apu_xaudio2.c, apu/apu_wav.c; MIT)
++    xa2_init
++    xa2_shutdown
++    xa2_is_active
++    xa2_submit_samples
++    xa2_queued_samples
++    xa2_samples_played
++    xa2_get_buffer_count
++    xa2_get_buffer_size
++    xa2_expect_drain
++    xa2_underruns
++    apu_wav_open
++    apu_wav_write
++    apu_wav_close
++    ; the NV2A graphics back end (nv2a/nv2a_pgraph_d3d11.c; MIT)
++    pgraph_d3d11_method
+diff --git a/src/nv2a/CMakeLists.txt b/src/nv2a/CMakeLists.txt
+index 20075a9..468bfd5 100644
+--- a/src/nv2a/CMakeLists.txt
++++ b/src/nv2a/CMakeLists.txt
+@@ -5,8 +5,16 @@
+ # MMIO interception via VEH (Vectored Exception Handling)
+ # Push buffer parsing and command dispatch
+ 
++# nv2a_core.c is the LGPL code from xemu; see src/apu/CMakeLists.txt.
++set(XBOX_NV2A_LGPL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/nv2a_core.c" PARENT_SCOPE)
++if(XBOXRECOMP_LGPL_SHARED)
++    set(_nv2a_lgpl "")
++else()
++    set(_nv2a_lgpl nv2a_core.c)
++endif()
++
+ add_library(xbox_nv2a STATIC
+-    nv2a_core.c
++    ${_nv2a_lgpl}
+     nv2a_pgraph_d3d11.c
+     nv2a_pb_replay.c
+     nv2a_mmio_hook.c
 diff --git a/src/platform/mmio_decode.h b/src/platform/mmio_decode.h
 index 1916156..39706e4 100644
 --- a/src/platform/mmio_decode.h

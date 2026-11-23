@@ -20,7 +20,18 @@ No game data is included; you need your own disc.
 - Troubleshooting switches go in an optional `debug.ini`, which is read before `settings.ini` and wins over it.
 - Planned: PS2 version support.
 
+## Build it from your own disc (Windows, one click)
+Put your disc image (`.iso`/`.xiso`) next to this folder and run **`build.bat`**. It downloads the
+build tools once, copies the game's files off your disc, translates the game's program to C and
+compiles it into `pc-build\`; then start `pc-build\Launcher.exe`.
+The release contains no game code or data: see [HOW-THE-RELEASE-WORKS.md](HOW-THE-RELEASE-WORKS.md)
+and [docs/LICENSING.md](docs/LICENSING.md) (including why `xboxrecomp_lgpl.dll` is separate).
+
 ## Layout
+- `build.bat`, `build.ps1`: the player's one-click Windows build (see above).
+- `tools/extract_disc.py`: copies the game's files off a disc image or folder and checks `default.xbe`.
+- `tools/lift.py`: the lift (XBE to C), shared by `build.ps1` and `regen.sh`.
+- `dist/README.txt`: the player's guide copied into `pc-build`.
 - `regen.sh`: re-runs the lift pipeline and rebuilds. `SKIP_DISASM=1` only re-lifts.
   Generated code goes to `src/recomp/gen/` and is not committed.
 - `config/seed_functions.json`: entry points found at runtime (the main thread start and the XPP target).
@@ -42,7 +53,7 @@ No game data is included; you need your own disc.
   - keyboard and controller remapping
   - the wall-clock fps counter
 
-## Build (Windows exes, cross-compiled with llvm-mingw)
+## Build for development (Windows exes, cross-compiled with llvm-mingw on Linux)
 You need CMake 3.20+, Ninja or Make, Python 3, Git and
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (UCRT build).
 Run these from the repository root:
@@ -54,7 +65,7 @@ cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake -DLLVM_
       -DSDL2_MINGW=/path/to/SDL2-2.30.9/x86_64-w64-mingw32
 cmake --build build-win -j
 ```
-Put `Launcher.exe` and `fistful_of_boomstick.exe` next to a `game/` folder that holds the disc files.
+Put `Launcher.exe`, `fistful_of_boomstick.exe` and `xboxrecomp_lgpl.dll` next to a `game/` folder that holds the disc files.
 
 ### HD copyright screen (optional)
 `python3 tools/legalpack.py game/gfx/LGL.xmf textures` redraws the legal screen at 4x from your own
@@ -76,5 +87,5 @@ Nothing in the build points at a fixed location. These settings choose the paths
 
 ## Credits
 Killers' Heaven: project and PC port.
-Built on xboxrecomp (MIT; the APU and NV2A register code is LGPL-2.1, from xemu).
+Built on xboxrecomp (MIT; the APU and NV2A register code is LGPL-2.1, from xemu, and is built as its own `xboxrecomp_lgpl.dll`).
 Evil Dead is a trademark of its respective owners. This is an unofficial fan project.
