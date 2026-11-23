@@ -27,6 +27,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <SDL_syswm.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@
 #include "input_map.h"
 #include "../version.h"
 #include "khl.h"
+#include "xbd.h"
 
 void xbox_InputKeyboardBindings(InputBindings *b);   /* keyboard.c: the default map */
 
@@ -703,11 +705,188 @@ static void movie_run(int i)
     if (start_game(k_movies[g_movie_idx[i]].file)) khl_message(KHL_WORKS, "Movie over.");
 }
 
+/* ---- Extras: the character models ---------------------------------------------
+ * Ash, the bosses and every crowd costume, read from ANM on the player's disc
+ * (xbd.c has the file format), shown in their rest pose and turned by hand. */
+enum { MOD_MAX = 128 };
+static xbd_entry g_mods[MOD_MAX];
+static int g_nmods, g_mod_sel, g_mod_top, g_mod_shown = -1;
+static xbd_model *g_mod;
+static SDL_Texture *g_mod_tex;
+static float g_yaw = 0.5f, g_pitch = 0.1f, g_zoom = 1;
+
+static void mod_dir(char *out, size_t n) { data_path(".", out, n); }
+static int mod_count(void)        /* called every frame on the Extras page: scan once per data folder */
+{
+    static char scanned[PATH_LEN * 2 + 8];
+    char d[PATH_LEN * 2 + 8];
+    mod_dir(d, sizeof d);
+    if (strcmp(d, scanned)) { g_nmods = xbd_scan(d, g_mods, MOD_MAX); snprintf(scanned, sizeof scanned, "%s", d); }
+    return g_nmods;
+}
+static void mod_unload(void)
+{
+    xbd_free(g_mod); g_mod = NULL;
+    if (g_mod_tex) { SDL_DestroyTexture(g_mod_tex); g_mod_tex = NULL; }
+    g_mod_shown = -1;
+}
+static void mod_show(int i)
+{
+    char d[PATH_LEN * 2 + 8];
+    if (i == g_mod_shown) return;
+    mod_unload();
+    g_mod_shown = i; g_zoom = 1;
+    mod_dir(d, sizeof d);
+    if (!(g_mod = xbd_load(d, &g_mods[i]))) return;
+    if (g_mod->atlas && (g_mod_tex = SDL_CreateTexture(khl_renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, g_mod->aw, g_mod->ah))) {
+        SDL_UpdateTexture(g_mod_tex, NULL, g_mod->atlas, g_mod->aw * 4);
+        SDL_SetTextureBlendMode(g_mod_tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(g_mod_tex, SDL_ScaleModeLinear);
+    }
+}
+static void mod_enter(void) { g_mod_sel = g_mod_top = 0; g_yaw = 0.5f; g_pitch = 0.1f; mod_show(0); }
+
+typedef struct { float z; int at; } mod_tri;
+static int mod_tri_cmp(const void *a, const void *b) { float d = ((const mod_tri *)a)->z - ((const mod_tri *)b)->z; return d < 0 ? -1 : d > 0; }
+
+/* the model in the box (x, y, w, h): perspective, far triangles first, lit by its normals */
+static void mod_draw(float bx, float by, float bw, float bh)
+{
+    static SDL_Vertex *vb, *sorted;
+    static mod_tri *tris;
+    static int cap;
+    const xbd_model *m = g_mod;
+    float cy = cosf(g_yaw), sy = sinf(g_yaw), cp = cosf(g_pitch), sp = sinf(g_pitch);
+    float D = m->radius * 3.2f, f = bh * 0.46f * (D - m->radius) / m->radius * g_zoom;
+    const float lx = -0.35f, ly = 0.55f, lz = 0.76f;            /* light from the upper left, toward the viewer */
+    int t, c, ax;
+    SDL_Rect clip;
+    if (m->ntri > cap) {
+        cap = m->ntri;
+        vb = realloc(vb, (size_t)cap * 3 * sizeof *vb); sorted = realloc(sorted, (size_t)cap * 3 * sizeof *sorted);
+        tris = realloc(tris, (size_t)cap * sizeof *tris);
+        if (!vb || !sorted || !tris) { cap = 0; return; }
+    }
+    for (t = 0; t < m->ntri; t++) {
+        SDL_Vertex *o = &vb[t * 3];
+        int tile = m->tile[t];
+        float zs = 0;
+        for (c = 0; c < 3; c++) {
+            const xbd_vert *v = &m->v[t * 3 + c];
+            float x = v->p[0] - m->center[0], y = v->p[1] - m->center[1], z = v->p[2] - m->center[2];
+            float xr = x * cy + z * sy, zr = -x * sy + z * cy;                     /* turn about y */
+            float yr = y * cp - zr * sp, nx, ny, nz, n0, sh, dz;
+            zr = y * sp + zr * cp;                                                 /* tilt */
+            nx = v->n[0] * cy + v->n[2] * sy; n0 = -v->n[0] * sy + v->n[2] * cy;
+            ny = v->n[1] * cp - n0 * sp; nz = v->n[1] * sp + n0 * cp;
+            sh = 0.42f + 0.68f * fabsf(nx * lx + ny * ly + nz * lz); if (sh > 1) sh = 1;
+            dz = D - zr; if (dz < 0.05f) dz = 0.05f;
+            o[c].position.x = bx + bw / 2 + f * xr / dz;
+            o[c].position.y = by + bh / 2 - f * yr / dz;
+            o[c].color.r = o[c].color.g = o[c].color.b = (Uint8)(sh * 255); o[c].color.a = 255;
+            o[c].tex_coord.x = v->uv[0]; o[c].tex_coord.y = v->uv[1];
+            zs += zr;
+        }
+        for (ax = 0; ax < 2; ax++) {      /* SDL can't repeat a texture: move the triangle into 0..1, clamp what spills, then into its tile */
+            float lo = 1e30f, base;
+            for (c = 0; c < 3; c++) { float u = ax ? o[c].tex_coord.y : o[c].tex_coord.x; if (u < lo) lo = u; }
+            base = floorf(lo);
+            for (c = 0; c < 3; c++) {
+                float *u = ax ? &o[c].tex_coord.y : &o[c].tex_coord.x;
+                *u -= base; if (*u > 1) *u = 1; if (*u < 0) *u = 0;
+                if (tile < XBD_TILES) *u = m->tile_rect[tile][ax] + *u * m->tile_rect[tile][2 + ax];
+                else *u = 0;
+            }
+        }
+        tris[t].z = zs; tris[t].at = t * 3;
+    }
+    qsort(tris, (size_t)m->ntri, sizeof *tris, mod_tri_cmp);
+    for (t = 0; t < m->ntri; t++) memcpy(&sorted[t * 3], &vb[tris[t].at], 3 * sizeof *vb);
+    clip.x = (int)bx; clip.y = (int)by; clip.w = (int)bw; clip.h = (int)bh;
+    SDL_RenderSetClipRect(khl_renderer(), &clip);
+    if (SDL_RenderGeometry(khl_renderer(), g_mod_tex, sorted, m->ntri * 3, NULL, 0) < 0) {
+        static int warned;
+        if (!warned++) fprintf(stderr, "[launcher] models: %s\n", SDL_GetError());
+    }
+    SDL_RenderSetClipRect(khl_renderer(), NULL);
+}
+
+static int mod_frame(const khl_input *in)
+{
+    enum { VIS = 15, LIST_X = 40, LIST_W = 330, BOX_X = 390, BOX_Y = 120, BOX = 540 };
+    const Uint8 *ks = SDL_GetKeyboardState(NULL);
+    float spin = 0, tilt = 0, zm = 0, over = in->mx > BOX_X;
+    static Uint32 idle_since;
+    Uint32 now = SDL_GetTicks();
+    int i;
+    if (in->cancel || g_nmods == 0) { mod_unload(); return 1; }
+    for (i = 0; i < VIS && g_mod_top + i < g_nmods; i++)          /* hover picks */
+        if (in->mx > LIST_X && in->mx < LIST_X + LIST_W && in->my >= 150 + i * 34 - 25 && in->my < 150 + i * 34 + 9) g_mod_sel = g_mod_top + i;
+    if (in->dy && !in->wheel) g_mod_sel += in->dy > 0 ? 1 : -1;
+    if (in->wheel && over) g_zoom *= in->wheel < 0 ? 1.12f : 1 / 1.12f;     /* the wheel over the model zooms */
+    else if (in->wheel) g_mod_sel += in->wheel > 0 ? 3 : -3;
+    if (g_mod_sel >= g_nmods) g_mod_sel = g_nmods - 1;
+    if (g_mod_sel < 0) g_mod_sel = 0;
+    if (g_mod_sel < g_mod_top) g_mod_top = g_mod_sel;
+    if (g_mod_sel >= g_mod_top + VIS) g_mod_top = g_mod_sel - VIS + 1;
+    mod_show(g_mod_sel);
+
+    /* turn, tilt and zoom: held keys, the sticks and triggers, or a drag over the model */
+    if (ks[SDL_SCANCODE_LEFT]) spin -= 1;
+    if (ks[SDL_SCANCODE_RIGHT]) spin += 1;
+    if (ks[SDL_SCANCODE_PAGEUP]) tilt += 1;
+    if (ks[SDL_SCANCODE_PAGEDOWN]) tilt -= 1;
+    if (ks[SDL_SCANCODE_EQUALS] || ks[SDL_SCANCODE_KP_PLUS]) zm += 1;
+    if (ks[SDL_SCANCODE_MINUS] || ks[SDL_SCANCODE_KP_MINUS]) zm -= 1;
+    if (in->pad) {
+        float rx = SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.f;
+        float ry = SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.f;
+        if (fabsf(rx) > 0.2f) spin += rx;
+        if (fabsf(ry) > 0.2f) tilt -= ry;
+        zm += SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.f
+            - SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.f;
+    }
+    if (spin || tilt || zm || (over && (in->drag_x || in->drag_y))) idle_since = now;
+    g_yaw += spin * 0.035f + (over ? in->drag_x * 0.01f : 0);
+    g_pitch += tilt * 0.025f + (over ? in->drag_y * 0.01f : 0);
+    if (g_pitch > 1.4f) g_pitch = 1.4f;
+    if (g_pitch < -1.4f) g_pitch = -1.4f;
+    g_zoom *= 1 + zm * 0.02f;
+    if (g_zoom < 0.3f) g_zoom = 0.3f;
+    if (g_zoom > 6) g_zoom = 6;
+    if (now - idle_since > 2500) g_yaw += 0.006f;                  /* turn slowly when left alone */
+
+    {
+        char sub[48];
+        snprintf(sub, sizeof sub, "%d characters, read from your disc", g_nmods);
+        khl_header("Models", sub);
+    }
+    for (i = 0; i < VIS && g_mod_top + i < g_nmods; i++) {
+        float y = 150 + i * 34;
+        int on = g_mod_sel == g_mod_top + i;
+        if (on) khl_selbar(LIST_X, y - 25, LIST_W, 32);
+        khl_text(KHL_SMALL, LIST_X + 20, y - 2, KHL_LEFT, on ? 0xFFFFFF : 0xD8D2C8, g_mods[g_mod_top + i].label);
+    }
+    khl_fill(BOX_X, BOX_Y, BOX, BOX, 0x0A080A, 235);
+    if (g_mod && g_mod->ntri) {
+        char info[96];
+        const char *file = strrchr(g_mods[g_mod_sel].file, '/');
+        mod_draw(BOX_X, BOX_Y, BOX, BOX);
+        snprintf(info, sizeof info, "%s  -  %d triangles", file ? file + 1 : g_mods[g_mod_sel].file, g_mod->ntri);
+        khl_text(KHL_SMALL, BOX_X + BOX - 10, BOX_Y + BOX - 10, KHL_RIGHT, 0x8A847C, info);
+    } else khl_text(KHL_NORMAL, BOX_X + BOX / 2, BOX_Y + BOX / 2, KHL_CENTRE, 0x8A847C, "Couldn't read this one");
+    khl_keys_line("Up/Down: character   Left/Right, drag: turn   +/-, wheel: zoom   Esc: back");
+    return 0;
+}
+
 static const khl_extra extras[] = {
     { "Art gallery", "The concept art and team pages from the game's Gallery,\nread from your disc (all of it, unlocked or not).", KHL_WORKS, NULL, NULL,
       gal_count, NULL, NULL, NULL, 0, NULL, NULL, gal_enter, gal_frame },
     { "Movies", "The game's movies, played by the game itself from your disc.\nThe launcher comes back when a movie ends.", KHL_WORKS, NULL, NULL,
       movie_count, movie_item, NULL, movie_run, 0, "Played from your disc", "Enter / A: play     Esc / B: back", NULL, NULL },
+    { "Models", "Ash, the bosses and every deadite and townsperson costume,\nread from your disc and shown in their rest pose.", KHL_PARTIAL,
+      "Partly: rest pose only (no animations yet).", NULL,
+      mod_count, NULL, NULL, NULL, 0, NULL, NULL, mod_enter, mod_frame },
     { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text,
       NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL },
 };

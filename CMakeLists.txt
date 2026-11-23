@@ -101,6 +101,7 @@ if(NOT SDL2_MINGW)
 endif()
 add_executable(Launcher WIN32
     src/launcher/launcher.c
+    src/launcher/xbd.c
     src/launcher/launcher.rc
     kh-launcher/khl.c
     ${XBOXRECOMP_DIR}/src/input/keyboard.c
