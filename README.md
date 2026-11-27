@@ -29,6 +29,7 @@ and [docs/LICENSING.md](docs/LICENSING.md) (including why `xboxrecomp_lgpl.dll` 
 
 ## Layout
 - `build.bat`, `build.ps1`: the player's one-click Windows build (see above).
+- `build.sh`: the same for Linux (an early CPU-rendered build; see HOW-THE-RELEASE-WORKS.md).
 - `tools/extract_disc.py`: copies the game's files off a disc image or folder and checks `default.xbe`.
 - `tools/lift.py`: the lift (XBE to C), shared by `build.ps1` and `regen.sh`.
 - `dist/README.txt`: the player's guide copied into `pc-build`.

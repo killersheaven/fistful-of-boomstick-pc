@@ -53,9 +53,15 @@ So they are built as their own library, `xboxrecomp_lgpl.dll` (`libxboxrecomp_lg
 - Anyone can rebuild the DLL from the toolkit source and drop it in `pc-build`; the exe doesn't
   change. The source is the toolkit at the commit `build.ps1` names, plus `patches/xboxrecomp-fob.patch`.
 
+On Linux the library is `xboxrecomp_lgpl.so`. It doesn't link its own copy of the toolkit's
+`platform` layer (the Win32 stand-ins for threads, events and critical sections keep their own
+handle tables, and two copies would disagree). Those functions resolve against the program, which
+exports them, and the program finds the library beside itself (`RUNPATH $ORIGIN`).
+
 Tested: the DLL build boots to the same point as the static build under Wine, with the APU's
 interrupt reaching the game's DirectSound service routine through the DLL (`[APU] interrupt
-delivered to 0x00131B29 -> claimed`). The Release exe is the same size as before (about 14 MB);
+delivered to 0x00131B29 -> claimed`); the Linux `.so` build does the same, and `build.sh` ran
+end to end from a disc image. The Release exe is the same size as before (about 14 MB);
 the DLL is about 135 KB.
 
 Since the kit builds on the player's PC, nothing is distributed in binary form today, and the source

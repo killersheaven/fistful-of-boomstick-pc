@@ -28,7 +28,13 @@ settings.ini              written by the launcher
 debug.ini                 optional troubleshooting switches (wins over settings.ini)
 log.txt                   written when you press Play: attach it to bug reports
 
+Linux
+-----
+build.sh makes fistful_of_boomstick and xboxrecomp_lgpl.so instead of the
+.exe and .dll, with no launcher: run ./fistful_of_boomstick from this folder
+and put settings in settings.ini. It draws with the CPU, so it is slow.
+
 Rebuilding
 ----------
-Run build.bat in the project folder again after updating the project. It
+Run build.bat (or build.sh) in the project folder again after updating the project. It
 reuses the downloaded tools and the copied disc files, and keeps settings.ini.

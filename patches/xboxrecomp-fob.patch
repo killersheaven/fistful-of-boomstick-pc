@@ -759,10 +759,10 @@ index 0f1c02e..cc6c317 100644
      if (g_ac97_hsize < AC97_TRAP_BYTES)
 diff --git a/src/lgpl/CMakeLists.txt b/src/lgpl/CMakeLists.txt
 new file mode 100644
-index 0000000..6080a89
+index 0000000..b5242e9
 --- /dev/null
 +++ b/src/lgpl/CMakeLists.txt
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,127 @@
 +# xboxrecomp_lgpl: the code taken from xemu, as its own shared library.
 +#
 +# The MCPX APU core, voice processor and DSP and the NV2A register core are
@@ -799,7 +799,19 @@ index 0000000..6080a89
 +        ${CMAKE_CURRENT_SOURCE_DIR}/../apu
 +        ${CMAKE_CURRENT_SOURCE_DIR}/../nv2a
 +        ${CMAKE_CURRENT_SOURCE_DIR}/..)
-+    target_link_libraries(xboxrecomp_lgpl PRIVATE platform)
++    if(WIN32)
++        # platform is an interface target on Windows (include paths only).
++        target_link_libraries(xboxrecomp_lgpl PRIVATE platform)
++    else()
++        # Elsewhere platform is a static library of Win32 stand-ins (threads,
++        # events, critical sections) with state of its own. A second copy in
++        # the library would mean two handle tables, so only its headers are
++        # used here and its functions resolve against the executable's copy.
++        target_include_directories(xboxrecomp_lgpl PRIVATE
++            $<TARGET_PROPERTY:platform,INTERFACE_INCLUDE_DIRECTORIES>)
++        target_compile_definitions(xboxrecomp_lgpl PRIVATE
++            $<TARGET_PROPERTY:platform,INTERFACE_COMPILE_DEFINITIONS>)
++    endif()
 +    # No "lib" prefix, so the file is xboxrecomp_lgpl.dll / .so on every platform.
 +    set_target_properties(xboxrecomp_lgpl PROPERTIES PREFIX "")
 +    if(NOT MSVC)
@@ -835,7 +847,10 @@ index 0000000..6080a89
 +        endif()
 +    else()
 +        # ELF: the symbols resolve against the executable at load time, which
-+        # exports them (ENABLE_EXPORTS, set by xboxrecomp_link_game).
++        # exports them (ENABLE_EXPORTS, set by xboxrecomp_link_game). The
++        # executable's link checks that each one is there: GNU ld refuses a
++        # shared library with undefined symbols the program does not define.
++        # SDL2 is the APU's audio device here (apu_sdl2.c, in the executable).
 +        target_link_libraries(xboxrecomp_lgpl PRIVATE m)
 +    endif()
 +endif()
@@ -864,7 +879,10 @@ index 0000000..6080a89
 +            endif()
 +            set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${XBOXRECOMP_LGPL_HOST_DEF})
 +        else()
-+            set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
++            # $ORIGIN: the library is found beside the program wherever the
++            # folder is moved, without LD_LIBRARY_PATH.
++            set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON
++                BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 +        endif()
 +        # Same folder as the game, so it is found at start-up.
 +        set_target_properties(xboxrecomp_lgpl PROPERTIES

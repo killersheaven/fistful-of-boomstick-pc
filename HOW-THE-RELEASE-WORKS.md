@@ -49,6 +49,20 @@ your machine.
 The first build takes 15–30 minutes, mostly compiling. Running `build.bat` again reuses the tools
 and the copied files.
 
+## Linux
+
+`./build.sh` does the same six steps on Linux. It finds a disc image next to the project the same
+way, or takes one as its argument (`./build.sh ~/games/fistful.iso`).
+
+- Install these from your distribution first (Debian/Ubuntu names): `build-essential cmake
+  ninja-build python3 python3-venv curl git libsdl2-dev libepoxy-dev libssl-dev`.
+- The Python packages go into a private environment in `.tools/venv`. Nothing else is installed.
+- The result is `pc-build/fistful_of_boomstick` with `xboxrecomp_lgpl.so` beside it. Run it from
+  that folder.
+- **Early:** on Linux the game uses the toolkit's CPU renderer, which is much slower than the
+  Windows build's Direct3D 11 renderer. There's no launcher yet, so settings go in
+  `pc-build/settings.ini` by hand.
+
 ## Keeping things private
 
 - Nothing is uploaded anywhere. The only network use is downloading the tools in step 2.

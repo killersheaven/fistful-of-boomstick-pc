@@ -104,6 +104,16 @@ def main(argv):
     xbe = find_xbe(out)
     if not xbe:
         sys.exit("extract_disc: no default.xbe on this disc -- is it Fistful of Boomstick?")
+    # The retail disc calls it "Default.xbe". The game's own file access ignores
+    # case, but the host program opens game/default.xbe, which on Linux has to
+    # match exactly. A rename by way of a temporary name works on both kinds of
+    # file system.
+    want = os.path.join(out, "default.xbe")
+    if os.path.basename(xbe) != "default.xbe":
+        tmp = os.path.join(out, "default.xbe.renaming")
+        os.replace(xbe, tmp)
+        os.replace(tmp, want)
+        xbe = want
     digest = sha1_of(xbe)
     if digest in KNOWN_XBE:
         print("  default.xbe: %s (SHA-1 %s)" % (KNOWN_XBE[digest], digest))
