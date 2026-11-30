@@ -211,7 +211,7 @@ static int costume_get(const blob *c, int i, costume *out)
  * version of the raw name. */
 static const struct { const char *raw, *label; } k_costume_labels[] = {
     { "Eldridge", "Professor Eldridge" },
-    { "EldridgeBoss", "Eldridge, second body" },
+    { "EldridgeBoss", "Eldridge, scrambled textures" },   /* his textures on a body they don't fit */
     { "Trisha", "Trisha Pettywood" },
     { "CopSgt", "Police sergeant" },
     { "Cop", "Police officer" },
