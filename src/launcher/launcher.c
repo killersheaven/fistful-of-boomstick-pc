@@ -27,6 +27,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <SDL_syswm.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@
 #include "input_map.h"
 #include "../version.h"
 #include "khl.h"
+#include "xbd.h"
 
 void xbox_InputKeyboardBindings(InputBindings *b);   /* keyboard.c: the default map */
 
@@ -566,8 +568,327 @@ static const char *readme_text(void)
     return g_readme;
 }
 
+/* A file in the game data folder (S.data: absolute, or relative to the launcher). */
+static void data_path(const char *rel, char *out, size_t n)
+{
+    int abs = S.data[0] == '/' || S.data[0] == '\\' || (S.data[0] && S.data[1] == ':');
+    if (abs) snprintf(out, n, "%s" SEP "%s", S.data, rel);
+    else snprintf(out, n, "%s" SEP "%s" SEP "%s", g_dir, S.data, rel);
+}
+
+/* ---- Extras: the art gallery ---------------------------------------------------
+ * The game's own Gallery (main menu, unlocked as you play) shows 72 pictures from
+ * gfx/dvd/GAL<g>_<nn>.xmf: concept art in groups 0-6 (ten each) and two pages of
+ * VIS team photos in group 7. Each file is an XMF1 texture holding one 640x448
+ * linear X8R8G8B8 picture after a 300-byte header, the same layout as the legal
+ * screen (gfx/LGL.xmf). Here every picture is shown, read from the player's disc. */
+enum { GAL_W = 640, GAL_H = 448, GAL_OFFSET = 300, GAL_GROUPS = 10, GAL_MAX = 200 };
+static struct { char data[PATH_LEN]; int n, grp[GAL_MAX], num[GAL_MAX]; } gal;
+static int gal_sel = 0, gal_shown = -1;
+static SDL_Texture *gal_tex;
+
+static FILE *gal_open(int g, int k)
+{
+    char rel[64], p[PATH_LEN * 2 + 64];
+    FILE *f;
+    snprintf(rel, sizeof rel, "gfx" SEP "dvd" SEP "GAL%d_%02d.xmf", g, k);      /* as on the disc */
+    data_path(rel, p, sizeof p);
+    if ((f = fopen(p, "rb"))) return f;
+    snprintf(rel, sizeof rel, "GFX" SEP "DVD" SEP "GAL%d_%02d.XMF", g, k);      /* as the game asks for it */
+    data_path(rel, p, sizeof p);
+    return fopen(p, "rb");
+}
+
+static int gal_count(void)
+{
+    int g, k;
+    if (gal.n && !strcmp(gal.data, S.data)) return gal.n;
+    snprintf(gal.data, sizeof gal.data, "%s", S.data);
+    gal.n = 0;
+    for (g = 0; g < GAL_GROUPS; g++)
+        for (k = 1; k <= 20 && gal.n < GAL_MAX; k++) {
+            FILE *f = gal_open(g, k);
+            if (!f) break;
+            fclose(f);
+            gal.grp[gal.n] = g; gal.num[gal.n] = k; gal.n++;
+        }
+    return gal.n;
+}
+
+static void gal_enter(void) { if (gal_sel >= gal.n) gal_sel = 0; gal_shown = -1; }
+
+/* loads picture i into gal_tex; 0 if the file isn't the expected picture */
+static int gal_load(int i)
+{
+    static unsigned char px[GAL_W * GAL_H * 4];
+    unsigned char head[4];
+    FILE *f = gal_open(gal.grp[i], gal.num[i]);
+    int ok = 0;
+    if (gal_tex) { SDL_DestroyTexture(gal_tex); gal_tex = NULL; }
+    if (!f) return 0;
+    if (fread(head, 1, 4, f) == 4 && !memcmp(head, "XMF1", 4) && fseek(f, GAL_OFFSET, SEEK_SET) == 0 &&
+        fread(px, 1, sizeof px, f) == sizeof px) ok = 1;
+    fclose(f);
+    if (!ok) return 0;
+    /* bytes B, G, R, X: SDL's RGB888 on a little-endian machine, the unused byte ignored */
+    gal_tex = SDL_CreateTexture(khl_renderer(), SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STATIC, GAL_W, GAL_H);
+    if (!gal_tex) return 0;
+    SDL_UpdateTexture(gal_tex, NULL, px, GAL_W * 4);
+    SDL_SetTextureScaleMode(gal_tex, SDL_ScaleModeLinear);
+    return 1;
+}
+
+static int gal_frame(const khl_input *in)
+{
+    const SDL_FRect box = { 80, 116, 800, 560 };    /* the picture, 640x448 scaled by 1.25 */
+    char sub[96];
+    int n = gal.n, g, first, cnt, i;
+    if (in->cancel || n == 0) {
+        if (gal_tex) { SDL_DestroyTexture(gal_tex); gal_tex = NULL; }
+        gal_shown = -1;
+        return 1;
+    }
+    if (in->dx) gal_sel = (gal_sel + in->dx + n) % n;
+    if (in->click && in->my >= box.y && in->my < box.y + box.h) gal_sel = (gal_sel + (in->mx < 480 ? n - 1 : 1)) % n;
+    if (in->dy == 1 || in->dy == -1) {               /* up / down: the next or previous group */
+        int cur = gal.grp[gal_sel], want = -1;
+        for (i = 0; i < n; i++)          /* the nearest group above or below that is on the disc */
+            if (in->dy > 0 ? gal.grp[i] > cur && (want < 0 || gal.grp[i] < want) : gal.grp[i] < cur && gal.grp[i] > want) want = gal.grp[i];
+        if (want >= 0) for (i = 0; i < n; i++) if (gal.grp[i] == want) { gal_sel = i; break; }
+    }
+    if (gal_sel != gal_shown) { gal_shown = gal_sel; gal_load(gal_sel); }
+
+    g = gal.grp[gal_sel];
+    for (first = gal_sel; first > 0 && gal.grp[first - 1] == g; first--) ;
+    for (cnt = 0; first + cnt < n && gal.grp[first + cnt] == g; cnt++) ;
+    if (g == 7) snprintf(sub, sizeof sub, "The VIS team, page %d of %d", gal_sel - first + 1, cnt);
+    else snprintf(sub, sizeof sub, "Gallery %d, picture %d of %d", g + 1, gal_sel - first + 1, cnt);
+    khl_header("Art gallery", sub);
+    khl_fill(box.x - 4, box.y - 4, box.w + 8, box.h + 8, 0x000000, 255);
+    if (gal_tex) SDL_RenderCopyF(khl_renderer(), gal_tex, NULL, &box);
+    else khl_text(KHL_NORMAL, 480, 400, KHL_CENTRE, 0x8A847C, "Couldn't read this picture");
+    {
+        char pos[32];
+        snprintf(pos, sizeof pos, "%d / %d", gal_sel + 1, n);
+        khl_text(KHL_SMALL, 900, 98, KHL_RIGHT, 0x8A847C, pos);
+    }
+    khl_keys_line("Left / right: picture     Up / down: gallery     Esc / B: back");
+    return 0;
+}
+
+/* ---- Extras: the movies ------------------------------------------------------
+ * The six movies on the disc (XMV\\30FPS4x3), played by the game itself:
+ * fistful_of_boomstick.exe with FOB_PLAY_MOVIE set plays one and closes. */
+static const struct { const char *file, *title; } k_movies[] = {
+    { "intro", "Intro" }, { "mid", "Mid-game" }, { "outro", "Ending" },
+    { "attract", "Attract (title screen demo)" }, { "THQ", "THQ logo" }, { "VIS", "VIS Entertainment logo" },
+};
+enum { N_MOVIES = (int)(sizeof k_movies / sizeof k_movies[0]) };
+static int g_movie_idx[N_MOVIES], g_nmovies;
+static int start_game(const char *movie);
+static int movie_count(void)
+{
+    int i;
+    g_nmovies = 0;
+    for (i = 0; i < N_MOVIES; i++) {
+        char rel[64], p[PATH_LEN * 2 + 64];
+        FILE *f;
+        snprintf(rel, sizeof rel, "XMV" SEP "30FPS4x3" SEP "%s.xmv", k_movies[i].file);
+        data_path(rel, p, sizeof p);
+        if ((f = fopen(p, "rb"))) { fclose(f); g_movie_idx[g_nmovies++] = i; }
+    }
+    return g_nmovies;
+}
+static void movie_item(int i, char *out, size_t n) { snprintf(out, n, "%s", k_movies[g_movie_idx[i]].title); }
+static void movie_run(int i)
+{
+    if (start_game(k_movies[g_movie_idx[i]].file)) khl_message(KHL_WORKS, "Movie over.");
+}
+
+/* ---- Extras: the character models ---------------------------------------------
+ * Ash, the bosses and every crowd costume, read from ANM on the player's disc
+ * (xbd.c has the file format), shown in their rest pose and turned by hand. */
+enum { MOD_MAX = 128 };
+static xbd_entry g_mods[MOD_MAX];
+static int g_nmods, g_mod_sel, g_mod_top, g_mod_shown = -1;
+static xbd_model *g_mod;
+static SDL_Texture *g_mod_tex;
+static float g_yaw = 0.5f, g_pitch = 0.1f, g_zoom = 1;
+
+static void mod_dir(char *out, size_t n) { data_path(".", out, n); }
+static int mod_count(void)        /* called every frame on the Extras page: scan once per data folder */
+{
+    static char scanned[PATH_LEN * 2 + 8];
+    char d[PATH_LEN * 2 + 8];
+    mod_dir(d, sizeof d);
+    if (strcmp(d, scanned)) { g_nmods = xbd_scan(d, g_mods, MOD_MAX); snprintf(scanned, sizeof scanned, "%s", d); }
+    return g_nmods;
+}
+static void mod_unload(void)
+{
+    xbd_free(g_mod); g_mod = NULL;
+    if (g_mod_tex) { SDL_DestroyTexture(g_mod_tex); g_mod_tex = NULL; }
+    g_mod_shown = -1;
+}
+static void mod_show(int i)
+{
+    char d[PATH_LEN * 2 + 8];
+    if (i == g_mod_shown) return;
+    mod_unload();
+    g_mod_shown = i; g_zoom = 1;
+    mod_dir(d, sizeof d);
+    if (!(g_mod = xbd_load(d, &g_mods[i]))) return;
+    if (g_mod->atlas && (g_mod_tex = SDL_CreateTexture(khl_renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, g_mod->aw, g_mod->ah))) {
+        SDL_UpdateTexture(g_mod_tex, NULL, g_mod->atlas, g_mod->aw * 4);
+        SDL_SetTextureBlendMode(g_mod_tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(g_mod_tex, SDL_ScaleModeLinear);
+    }
+}
+static void mod_enter(void) { g_mod_sel = g_mod_top = 0; g_yaw = 0.5f; g_pitch = 0.1f; mod_show(0); }
+
+typedef struct { float z; int at; } mod_tri;
+static int mod_tri_cmp(const void *a, const void *b) { float d = ((const mod_tri *)a)->z - ((const mod_tri *)b)->z; return d < 0 ? -1 : d > 0; }
+
+/* the model in the box (x, y, w, h): perspective, far triangles first, lit by its normals */
+static void mod_draw(float bx, float by, float bw, float bh)
+{
+    static SDL_Vertex *vb, *sorted;
+    static mod_tri *tris;
+    static int cap;
+    const xbd_model *m = g_mod;
+    float cy = cosf(g_yaw), sy = sinf(g_yaw), cp = cosf(g_pitch), sp = sinf(g_pitch);
+    float D = m->radius * 3.2f, f = bh * 0.46f * (D - m->radius) / m->radius * g_zoom;
+    const float lx = -0.35f, ly = 0.55f, lz = 0.76f;            /* light from the upper left, toward the viewer */
+    int t, c, ax;
+    SDL_Rect clip;
+    if (m->ntri > cap) {
+        cap = m->ntri;
+        vb = realloc(vb, (size_t)cap * 3 * sizeof *vb); sorted = realloc(sorted, (size_t)cap * 3 * sizeof *sorted);
+        tris = realloc(tris, (size_t)cap * sizeof *tris);
+        if (!vb || !sorted || !tris) { cap = 0; return; }
+    }
+    for (t = 0; t < m->ntri; t++) {
+        SDL_Vertex *o = &vb[t * 3];
+        int tile = m->tile[t];
+        float zs = 0;
+        for (c = 0; c < 3; c++) {
+            const xbd_vert *v = &m->v[t * 3 + c];
+            float x = v->p[0] - m->center[0], y = v->p[1] - m->center[1], z = v->p[2] - m->center[2];
+            float xr = x * cy + z * sy, zr = -x * sy + z * cy;                     /* turn about y */
+            float yr = y * cp - zr * sp, nx, ny, nz, n0, sh, dz;
+            zr = y * sp + zr * cp;                                                 /* tilt */
+            nx = v->n[0] * cy + v->n[2] * sy; n0 = -v->n[0] * sy + v->n[2] * cy;
+            ny = v->n[1] * cp - n0 * sp; nz = v->n[1] * sp + n0 * cp;
+            sh = 0.42f + 0.68f * fabsf(nx * lx + ny * ly + nz * lz); if (sh > 1) sh = 1;
+            dz = D - zr; if (dz < 0.05f) dz = 0.05f;
+            o[c].position.x = bx + bw / 2 + f * xr / dz;
+            o[c].position.y = by + bh / 2 - f * yr / dz;
+            o[c].color.r = o[c].color.g = o[c].color.b = (Uint8)(sh * 255); o[c].color.a = 255;
+            o[c].tex_coord.x = v->uv[0]; o[c].tex_coord.y = v->uv[1];
+            zs += zr;
+        }
+        for (ax = 0; ax < 2; ax++) {      /* SDL can't repeat a texture: move the triangle into 0..1, clamp what spills, then into its tile */
+            float lo = 1e30f, base;
+            for (c = 0; c < 3; c++) { float u = ax ? o[c].tex_coord.y : o[c].tex_coord.x; if (u < lo) lo = u; }
+            base = floorf(lo);
+            for (c = 0; c < 3; c++) {
+                float *u = ax ? &o[c].tex_coord.y : &o[c].tex_coord.x;
+                *u -= base; if (*u > 1) *u = 1; if (*u < 0) *u = 0;
+                if (tile < XBD_TILES) *u = m->tile_rect[tile][ax] + *u * m->tile_rect[tile][2 + ax];
+                else *u = 0;
+            }
+        }
+        tris[t].z = zs; tris[t].at = t * 3;
+    }
+    qsort(tris, (size_t)m->ntri, sizeof *tris, mod_tri_cmp);
+    for (t = 0; t < m->ntri; t++) memcpy(&sorted[t * 3], &vb[tris[t].at], 3 * sizeof *vb);
+    clip.x = (int)bx; clip.y = (int)by; clip.w = (int)bw; clip.h = (int)bh;
+    SDL_RenderSetClipRect(khl_renderer(), &clip);
+    if (SDL_RenderGeometry(khl_renderer(), g_mod_tex, sorted, m->ntri * 3, NULL, 0) < 0) {
+        static int warned;
+        if (!warned++) fprintf(stderr, "[launcher] models: %s\n", SDL_GetError());
+    }
+    SDL_RenderSetClipRect(khl_renderer(), NULL);
+}
+
+static int mod_frame(const khl_input *in)
+{
+    enum { VIS = 15, LIST_X = 40, LIST_W = 330, BOX_X = 390, BOX_Y = 120, BOX = 540 };
+    const Uint8 *ks = SDL_GetKeyboardState(NULL);
+    float spin = 0, tilt = 0, zm = 0, over = in->mx > BOX_X;
+    static Uint32 idle_since;
+    Uint32 now = SDL_GetTicks();
+    int i;
+    if (in->cancel || g_nmods == 0) { mod_unload(); return 1; }
+    for (i = 0; i < VIS && g_mod_top + i < g_nmods; i++)          /* hover picks */
+        if (in->mx > LIST_X && in->mx < LIST_X + LIST_W && in->my >= 150 + i * 34 - 25 && in->my < 150 + i * 34 + 9) g_mod_sel = g_mod_top + i;
+    if (in->dy && !in->wheel) g_mod_sel += in->dy > 0 ? 1 : -1;
+    if (in->wheel && over) g_zoom *= in->wheel < 0 ? 1.12f : 1 / 1.12f;     /* the wheel over the model zooms */
+    else if (in->wheel) g_mod_sel += in->wheel > 0 ? 3 : -3;
+    if (g_mod_sel >= g_nmods) g_mod_sel = g_nmods - 1;
+    if (g_mod_sel < 0) g_mod_sel = 0;
+    if (g_mod_sel < g_mod_top) g_mod_top = g_mod_sel;
+    if (g_mod_sel >= g_mod_top + VIS) g_mod_top = g_mod_sel - VIS + 1;
+    mod_show(g_mod_sel);
+
+    /* turn, tilt and zoom: held keys, the sticks and triggers, or a drag over the model */
+    if (ks[SDL_SCANCODE_LEFT]) spin -= 1;
+    if (ks[SDL_SCANCODE_RIGHT]) spin += 1;
+    if (ks[SDL_SCANCODE_PAGEUP]) tilt += 1;
+    if (ks[SDL_SCANCODE_PAGEDOWN]) tilt -= 1;
+    if (ks[SDL_SCANCODE_EQUALS] || ks[SDL_SCANCODE_KP_PLUS]) zm += 1;
+    if (ks[SDL_SCANCODE_MINUS] || ks[SDL_SCANCODE_KP_MINUS]) zm -= 1;
+    if (in->pad) {
+        float rx = SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.f;
+        float ry = SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.f;
+        if (fabsf(rx) > 0.2f) spin += rx;
+        if (fabsf(ry) > 0.2f) tilt -= ry;
+        zm += SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.f
+            - SDL_GameControllerGetAxis(in->pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.f;
+    }
+    if (spin || tilt || zm || (over && (in->drag_x || in->drag_y))) idle_since = now;
+    g_yaw += spin * 0.035f + (over ? in->drag_x * 0.01f : 0);
+    g_pitch += tilt * 0.025f + (over ? in->drag_y * 0.01f : 0);
+    if (g_pitch > 1.4f) g_pitch = 1.4f;
+    if (g_pitch < -1.4f) g_pitch = -1.4f;
+    g_zoom *= 1 + zm * 0.02f;
+    if (g_zoom < 0.3f) g_zoom = 0.3f;
+    if (g_zoom > 6) g_zoom = 6;
+    if (now - idle_since > 2500) g_yaw += 0.006f;                  /* turn slowly when left alone */
+
+    {
+        char sub[48];
+        snprintf(sub, sizeof sub, "%d characters, read from your disc", g_nmods);
+        khl_header("Models", sub);
+    }
+    for (i = 0; i < VIS && g_mod_top + i < g_nmods; i++) {
+        float y = 150 + i * 34;
+        int on = g_mod_sel == g_mod_top + i;
+        if (on) khl_selbar(LIST_X, y - 25, LIST_W, 32);
+        khl_text(KHL_SMALL, LIST_X + 20, y - 2, KHL_LEFT, on ? 0xFFFFFF : 0xD8D2C8, g_mods[g_mod_top + i].label);
+    }
+    khl_fill(BOX_X, BOX_Y, BOX, BOX, 0x0A080A, 235);
+    if (g_mod && g_mod->ntri) {
+        char info[96];
+        const char *file = strrchr(g_mods[g_mod_sel].file, '/');
+        mod_draw(BOX_X, BOX_Y, BOX, BOX);
+        snprintf(info, sizeof info, "%s  -  %d triangles", file ? file + 1 : g_mods[g_mod_sel].file, g_mod->ntri);
+        khl_text(KHL_SMALL, BOX_X + BOX - 10, BOX_Y + BOX - 10, KHL_RIGHT, 0x8A847C, info);
+    } else khl_text(KHL_NORMAL, BOX_X + BOX / 2, BOX_Y + BOX / 2, KHL_CENTRE, 0x8A847C, "Couldn't read this one");
+    khl_keys_line("Up/Down: character   Left/Right, drag: turn   +/-, wheel: zoom   Esc: back");
+    return 0;
+}
+
 static const khl_extra extras[] = {
-    { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text },
+    { "Art gallery", "The concept art and team pages from the game's Gallery,\nread from your disc (all of it, unlocked or not).", KHL_WORKS, NULL, NULL,
+      gal_count, NULL, NULL, NULL, 0, NULL, NULL, gal_enter, gal_frame },
+    { "Movies", "The game's movies, played by the game itself from your disc.\nThe launcher comes back when a movie ends.", KHL_WORKS, NULL, NULL,
+      movie_count, movie_item, NULL, movie_run, 0, "Played from your disc", "Enter / A: play     Esc / B: back", NULL, NULL },
+    { "Models", "Ash, the bosses and every deadite and townsperson costume,\nread from your disc and shown in their rest pose.", KHL_PARTIAL,
+      "Partly: rest pose only (no animations yet).", NULL,
+      mod_count, NULL, NULL, NULL, 0, NULL, NULL, mod_enter, mod_frame },
+    { "Read me", "How to set up and play this port (README.txt).", KHL_WORKS, NULL, readme_text,
+      NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL },
 };
 
 static const char *about_text =
@@ -588,15 +909,15 @@ static int data_ok(void)
 {
     char p[PATH_LEN * 2 + 32];
     FILE *f;
-    int abs = S.data[0] == '/' || S.data[0] == '\\' || (S.data[0] && S.data[1] == ':');
-    if (abs) snprintf(p, sizeof p, "%s" SEP "default.xbe", S.data);
-    else snprintf(p, sizeof p, "%s" SEP "%s" SEP "default.xbe", g_dir, S.data);
+    data_path("default.xbe", p, sizeof p);
     if (!(f = fopen(p, "rb"))) return 0;
     fclose(f);
     return 1;
 }
 
-static int play(void)
+/* Starts the game. movie: NULL for a normal start, or a movie name to play on
+ * its own (FOB_PLAY_MOVIE, see src/main.c); then the launcher hides and waits. */
+static int start_game(const char *movie)
 {
     if (!data_ok()) {
         khl_message(KHL_NOT_YET, "No default.xbe in the game data folder (Options, Game).");
@@ -609,6 +930,7 @@ static int play(void)
         PROCESS_INFORMATION pi;
         SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
         HANDLE hlog;
+        BOOL ok;
         snprintf(exe, sizeof exe, "%s\\" GAME_EXE, g_dir);
         snprintf(log, sizeof log, "%s\\log.txt", g_dir);
         hlog = CreateFileA(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -617,19 +939,30 @@ static int play(void)
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
         si.hStdOutput = hlog; si.hStdError = hlog;
-        if (!CreateProcessA(exe, NULL, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi)) {
+        _putenv_s("FOB_PLAY_MOVIE", movie ? movie : "");      /* the child inherits it */
+        ok = CreateProcessA(exe, NULL, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi);
+        _putenv_s("FOB_PLAY_MOVIE", "");
+        if (!ok) {
             if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
             khl_message(KHL_NOT_YET, "Could not start " GAME_EXE " (it goes next to Launcher.exe).");
             return 0;
+        }
+        if (movie) {          /* stay out of the way until the movie is over */
+            SDL_HideWindow(khl_window());
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            SDL_ShowWindow(khl_window());
+            SDL_RaiseWindow(khl_window());
         }
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         if (hlog != INVALID_HANDLE_VALUE) CloseHandle(hlog);
     }
 #else
-    fprintf(stderr, "[launcher] would start %s" SEP "%s\n", g_dir, GAME_EXE);
+    fprintf(stderr, "[launcher] would start %s" SEP "%s%s%s\n", g_dir, GAME_EXE, movie ? " with FOB_PLAY_MOVIE=" : "", movie ? movie : "");
 #endif
     return 1;
 }
+
+static int play(void) { return start_game(NULL); }
 
 static const khl_game game = {
     TITLE, "EVIL DEAD", "A Fistful of Boomstick",
@@ -640,7 +973,8 @@ static const khl_game game = {
     (int)(sizeof extras / sizeof *extras), extras,
     row_value, row_change, row_activate, row_status,
     load, save, defaults, play,
-    NULL,
+    NULL,                       /* background: the launcher's own glow */
+    KHL_SCREEN_HOME, NULL,
 };
 
 int main(int argc, char **argv)
