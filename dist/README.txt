@@ -9,7 +9,8 @@ is the game's own program, translated.
 
 Start
 -----
-Launcher.exe            Settings (display, keyboard, controller, game) and Play.
+Launcher.exe            Settings (display, keyboard, controller, game), Extras
+                        (art gallery, movies, models) and Play.
 fistful_of_boomstick.exe  Straight into the game with the saved settings.
 
 In the game: Alt+Enter or F11 toggles fullscreen, Alt+F4 quits.
