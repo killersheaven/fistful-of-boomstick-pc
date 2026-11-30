@@ -6,7 +6,7 @@ This is a static recompilation of the Xbox version (2003; USA/Europe, NTSC 60 Hz
 It uses [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) v0.18.0 (commit 37b61d5) plus the patch in `patches/`.
 No game data is included; you need your own disc.
 
-## Status (v0.4.0, 2026-11-22)
+## Status (v0.4.0, 2026-11-30)
 - The game boots through the logos, movies and menus into gameplay with sound and input.
 - The Direct3D 11 renderer runs at a locked 60 fps.
   - It ports the NV2A register combiners to an HLSL uber-shader.
@@ -16,6 +16,7 @@ No game data is included; you need your own disc.
 - The launcher (the shared Killers' Heaven launcher) sets resolution, render scale, aspect ratio, V-Sync and filtering, and rebinds the keyboard and controller.
   Its settings go to `settings.ini`.
   The widescreen option is disabled for now: the game crashes at start-up with it (v0.3.1).
+- The launcher's Extras show the game's art gallery, play its movies and show its character models, all from your own disc.
 - A Killers' Heaven splash screen shows at start-up.
 - Troubleshooting switches go in an optional `debug.ini`, which is read before `settings.ini` and wins over it.
 - Planned: PS2 version support.
@@ -28,6 +29,7 @@ The release contains no game code or data: see [HOW-THE-RELEASE-WORKS.md](HOW-TH
 and [docs/LICENSING.md](docs/LICENSING.md) (including why `xboxrecomp_lgpl.dll` is separate).
 
 ## Layout
+- `CHANGELOG.md`: what changed in each release.
 - `build.bat`, `build.ps1`: the player's one-click Windows build (see above).
 - `build.sh`: the same for Linux (an early CPU-rendered build; see HOW-THE-RELEASE-WORKS.md).
 - `tools/extract_disc.py`: copies the game's files off a disc image or folder and checks `default.xbe`.

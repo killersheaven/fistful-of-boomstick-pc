@@ -108,7 +108,7 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
 - **Locked 60 fps** with up to about 1,000 draws per frame.
 - **Sound:** music, movie audio and dialogue have always been clean. **Sound effects were fixed on 2026-11-22** (§5.4).
 - **Launcher, branding, Alt+F4, controller and keyboard** all work.
-- **v0.4.0:** the launcher is the shared Killers' Heaven launcher (`kh-launcher/`, 1.1.0, identical to Hail to the King's copy). The HD copyright screen is made from the player's own `gfx/LGL.xmf` by `tools/legalpack.py`, with our credit line in red. The splash has black bars instead of white.
+- **v0.4.0:** the launcher is the shared Killers' Heaven launcher (`kh-launcher/`, 1.1.0, identical to Hail to the King's copy). The HD copyright screen is made from the player's own `gfx/LGL.xmf` by `tools/legalpack.py`, with our credit line in red. The splash has black bars instead of white. The launcher's Extras hold the art gallery, the movies and the model viewer (discoveries 12 to 14). The release is a build-on-your-PC kit (`build.bat`/`build.sh`) and the LGPL code is in `xboxrecomp_lgpl.dll` (§9, discoveries 15 and 16).
 
 **Open problems, in priority order:**
 1. **Level 3D: the ground is black and the walls are flat grey (untextured-looking).**
