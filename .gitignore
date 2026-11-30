@@ -56,3 +56,7 @@ settings.ini
 
 # xboxrecomp checkout (cloned per README.md)
 /xboxrecomp
+
+# build.bat: downloaded tools and the finished game (contains the game)
+.tools/
+pc-build/

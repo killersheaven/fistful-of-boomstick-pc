@@ -28,16 +28,8 @@ if [ ! -f "$XBE" ]; then
 fi
 XBE="$(cd "$(dirname "$XBE")" && pwd)/$(basename "$XBE")"
 
-cd "$XR"
-"$PY" -m tools.xbe_parser "$XBE" --json "$(dirname "$XBE")/default_analysis.json" >/dev/null
-if [ -z "$SKIP_DISASM" ]; then
-"$PY" -m tools.disasm "$XBE" --seed-functions "$HERE/config/seed_functions.json"
-"$PY" -m tools.func_id "$XBE" >/dev/null
-"$PY" -m tools.abi_analysis "$XBE" >/dev/null
-fi
-mkdir -p "$HERE/src/recomp/gen"
-rm -f "$HERE"/src/recomp/gen/recomp_0*.c
-"$PY" -m tools.recomp "$XBE" --all --split 250 --gen-dir "$HERE/src/recomp/gen" --exclude-manual "$HERE/src/recomp_manual.c" | tail -3
+# The lift itself is tools/lift.py, shared with the Windows build (build.ps1).
+"$PY" "$HERE/tools/lift.py" "$XR" "$XBE" "$HERE/src/recomp/gen" ${SKIP_DISASM:+--skip-analysis}
 
 if [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
     cmake --build "$BUILD_DIR" -j"${JOBS:-2}"

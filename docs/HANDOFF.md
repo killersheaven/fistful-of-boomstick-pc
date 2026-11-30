@@ -183,6 +183,9 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
     - **`EldBoss.XBD`** is the same 1,546-triangle Eldridge as Male's object 79, with no textures of its own, presumably kept apart for the boss fight's animations. The costume `EldridgeBoss` instead puts Eldridge's textures on Male's object 0, a body they don't fit (his bow tie lands on the hips), so it looks unused; the launcher lists it as "Eldridge, scrambled textures".
     - **PS2 heritage:** the XBE asks for `ANM\TEXTURES\CROWDTEX.PS2`, `gfx\Boss2D.PS2` and `gfx\BOSSSFX.PS2`, and names its source tree `F:\work\Hades\` (`EDG_DIB_CostumeLoad.c`): "Hades" looks like the engine's or project's codename, and the Xbox build swaps the `.PS2` names for `.xmf` files. Its level list includes a debug `Costume Test` level next to `Boss 1` to `Boss 3`.
     - The launcher's **Extras > Models** shows 78 characters from the player's disc: Ash, the three bosses and every distinct costume, under the labels above, turned by hand (`src/launcher/xbd.c`, and `mod_*` in `launcher.c`).
+15. **How the LGPL code couples to the rest** (found while splitting it out, 2026-11-23). The four xemu files call about 40 toolkit functions and read 5 of its variables: the memory map, the interrupt gate, XAudio2 output, WAV capture and the D3D11 PGRAPH back end. The APU's interrupt delivery runs the game's own DirectSound service routine (at 0x00131B29 in FoB) on the guest registers, so it was the one part that touched the exe's thread-locals and needed an accessor (`xbr_guest_reg`).
+16. **An intermittent boot crash also happens without the DLL.** Under Wine with only `default.xbe` in `game/`, about one run in four faults in `sub_001537D3` (in the XPP section, the USB/controller driver) reading guest address 0x7FFFFFFF with ebx = 0xFED00000 (the OHCI registers). Same address in the static and DLL builds; a timing race in the USB bring-up, not yet seen on the real PC.
+
 ---
 
 ## 6. Test switches (`pc-build\debug.ini`, section `[debug]`)
@@ -227,9 +230,8 @@ The device shell can't delete files without permission. Overwrite in place, or a
 - **No game data ever** in a repo or release. Generated code stays out of the repo.
 - **Bring your own copy:** the player supplies their own files.
 - **Free, non-commercial**, with the "not affiliated" disclaimer. Trademarks only to say which game it works with.
-- **Open decisions (the user's call):**
-  - **Ship the exe, or build it on the player's PC.** The exe contains the game's code, recompiled.
-  - **LGPL.** The xboxrecomp APU and NV2A register code comes from xemu and is LGPL-2.1, and it's currently **linked statically**. Move it into a DLL or ship the object files for relinking before any release.
+- **Decided (2026-11-23): build on the player's PC**, like Hail to the King. `build.bat`/`build.ps1` do it; see `HOW-THE-RELEASE-WORKS.md`. Releases ship no exe.
+- **LGPL: done.** The xemu-derived APU and NV2A register code is built as `xboxrecomp_lgpl.dll` (toolkit option `XBOXRECOMP_LGPL_SHARED`, in our patch). Details in `docs/LICENSING.md`.
 - The DSI Recomp project (`killersheaven/ds-ignition-recomp`) is the user's working example of this process; its handoff is in the user's other project.
 
 ---
@@ -242,4 +244,4 @@ The device shell can't delete files without permission. Overwrite in place, or a
 4. **Keyboard glyphs.**
 5. **Widescreen.**
 6. **Update the Technical Notes doc** with §5.2 to §5.7.
-7. **Release packaging** per §9: the LGPL DLL split, a SHA-1 list from the Redump ISO, and a setup step.
+7. ~~Release packaging per §9~~: done as the `build.bat` kit (LGPL DLL, `default.xbe` SHA-1 check, disc extraction).
