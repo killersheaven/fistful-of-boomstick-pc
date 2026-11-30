@@ -201,22 +201,107 @@ static int costume_get(const blob *c, int i, costume *out)
     return out->file > 0 && out->file < 5 && k_crowd_files[out->file];
 }
 
-/* "DeadLeatherJacket" -> "Dead leather jacket", "Guardian1" -> "Guardian 1" */
-static void pretty(const char *in, char *out, size_t n)
+/* What the list calls each costume. The costume table's own names are the
+ * developers' shorthand, some of them crude ("Babe", "Slob") or racial
+ * ("BlackVillager"); they are not shown. Where the game or its guides name a
+ * character or enemy type (Trisha Pettywood, the Deadite Guardian, Slavelord
+ * and Warrior, the sabre-toothed tigers) that name is used; everyone else is
+ * described by role or by what they wear. "Dead..." costumes are the same
+ * people as deadites. Costumes not listed here fall back to a spaced-out
+ * version of the raw name. */
+static const struct { const char *raw, *label; } k_costume_labels[] = {
+    { "Eldridge", "Professor Eldridge" },
+    { "EldridgeBoss", "Eldridge, second body" },
+    { "Trisha", "Trisha Pettywood" },
+    { "CopSgt", "Police sergeant" },
+    { "Cop", "Police officer" },
+    { "DeadCop", "Deadite police officer" },
+    { "DeadCopLevel1", "Deadite police officer, downtown" },
+    { "Necromancer", "Necromancer" },
+    { "Priest", "Priest" },
+    { "Preacher", "Preacher" },
+    { "Dog1", "Dog" },
+    { "Dog2", "Hell hound" },
+    { "FriendlyDog", "Dog" },
+    { "Sabretooth", "Sabre-toothed tiger" },
+    { "Guardian1", "Deadite Guardian" },
+    { "ArmouredGuardian", "Deadite Guardian, armoured" },
+    { "Elite", "Deadite Warrior" },
+    { "EliteUnarmoured", "Deadite Warrior, unarmoured" },
+    { "Slavemaster", "Deadite Slavelord" },
+    { "SlavemasterArmoured", "Deadite Slavelord, armoured" },
+    { "GenericDeadite", "Deadite 1" },
+    { "GenericDeadite2", "Deadite 2" },
+    { "GenericDeadite3", "Deadite 3" },
+    { "DeaditeSkeleton", "Deadite skeleton" },
+    { "UnionSoldier", "Union soldier" },
+    { "DeadUnionSoldier", "Deadite Union soldier" },
+    { "UnionCommander", "Union commander" },
+    { "ConfederateSoldier", "Confederate soldier" },
+    { "DeadConfederateSoldier", "Deadite Confederate soldier" },
+    { "ConfedCommander", "Confederate commander" },
+    { "Slob", "Shirtless man" },
+    { "DeadSlob", "Deadite shirtless man" },
+    { "FatStudent", "Student in green shirt" },
+    { "DeadFatStudent", "Deadite student in green shirt" },
+    { "ThinStudent", "Student in red top" },
+    { "DeadThinStudent", "Deadite student in red top" },
+    { "LeatherJacket", "Man in leather jacket" },
+    { "DeadLeatherJacket", "Deadite in leather jacket" },
+    { "Biker", "Biker" },
+    { "DeadBiker", "Deadite biker" },
+    { "Banker", "Banker" },
+    { "DeadBanker", "Deadite banker" },
+    { "Professor", "Professor" },
+    { "DeadProfessor", "Deadite professor" },
+    { "Mechanic", "Mechanic" },
+    { "DeadMechanic", "Deadite mechanic" },
+    { "Cheerleader", "Cheerleader" },
+    { "DeadCheerleader", "Deadite cheerleader" },
+    { "Babe", "Woman in striped top" },
+    { "DeadBabe", "Deadite woman in striped top" },
+    { "Hooker", "Woman in red" },
+    { "DeadHooker", "Deadite woman in red" },
+    { "Jogger", "Jogger" },
+    { "DeadJogger", "Deadite jogger" },
+    { "FatLady", "Woman in yellow top" },
+    { "DeadFatLady", "Deadite woman in yellow top" },
+    { "Businesswoman", "Businesswoman" },
+    { "DeadBusinesswoman", "Deadite businesswoman" },
+    { "Teacher", "Teacher" },
+    { "DeadTeacher", "Deadite teacher" },
+    { "Blacksmith", "Blacksmith" },
+    { "Mayor", "Mayor" },
+    { "BlackVillager", "Colonial villager 1" },
+    { "BlackVillager2", "Colonial villager 2" },
+    { "DeadBlackVillager", "Deadite colonial villager 1" },
+    { "DeadBlackVillager2", "Deadite colonial villager 2" },
+    { "RichBlackMan", "Colonial gentleman" },
+    { "DeadRichBlackMan", "Deadite colonial gentleman" },
+    { "Merchant", "Merchant" },
+    { "DeadMerchant", "Deadite merchant" },
+    { "Publican", "Publican" },
+    { "DeadPublican", "Deadite publican" },
+    { "Cobbler", "Cobbler" },
+    { "DeadCobbler", "Deadite cobbler" },
+    { "Farmer", "Farmer" },
+    { "DeadFarmer", "Deadite farmer" },
+};
+
+static void costume_label(const char *raw, char *out, size_t n)
 {
-    static const struct { const char *raw, *nice; } k_names[] = {
-        { "CopSgt", "Police sergeant" }, { "Cop", "Policeman" }, { "DeadCop", "Dead policeman" },
-        { "DeadCopLevel1", "Dead policeman (downtown)" }, { "ConfedCommander", "Confederate commander" },
-        { "EldridgeBoss", "Eldridge (boss)" }, { "EliteUnarmoured", "Elite, unarmoured" },
-    };
     size_t i, o = 0;
-    for (i = 0; i < sizeof k_names / sizeof *k_names; i++)
-        if (!strcmp(in, k_names[i].raw)) { snprintf(out, n, "%s", k_names[i].nice); return; }
-    for (i = 0; in[i] && o + 2 < n; i++) {
-        char ch = in[i];
+    for (i = 0; i < sizeof k_costume_labels / sizeof *k_costume_labels; i++)
+        if (!strcmp(raw, k_costume_labels[i].raw)) { snprintf(out, n, "%s", k_costume_labels[i].label); return; }
+    if (!strncmp(raw, "Dead", 4) && raw[4] >= 'A' && raw[4] <= 'Z') {    /* "DeadX" -> "Deadite x" */
+        snprintf(out, n, "Deadite "); o = 8; raw += 4;
+    }
+    for (i = 0; raw[i] && o + 2 < n; i++) {                              /* "CamelCase2" -> "Camel case 2" */
+        char ch = raw[i];
         int up = ch >= 'A' && ch <= 'Z', dig = ch >= '0' && ch <= '9';
-        if (i && (up || (dig && !(in[i - 1] >= '0' && in[i - 1] <= '9')))) out[o++] = ' ';
-        out[o++] = (char)(up && i ? ch - 'A' + 'a' : ch);
+        int first = i == 0 && o == 0;                                      /* keep the first capital */
+        if (!first && (up || (dig && !(i && raw[i - 1] >= '0' && raw[i - 1] <= '9')))) out[o++] = ' ';
+        out[o++] = (char)(up && !first ? ch - 'A' + 'a' : ch);
     }
     out[o] = 0;
 }
@@ -229,9 +314,9 @@ static void pretty(const char *in, char *out, size_t n)
    fight's own animations.) */
 static const struct { const char *file, *label; int object; } k_own[] = {
     { "ANM/ASH.XBD", "Ash", 0 },
-    { "ANM/BOSS1.XBD", "Boss 1", 0 },
-    { "ANM/BOSS2.XBD", "Boss 2", 0 },
-    { "ANM/Boss3.XBD", "Boss 3", -1 },          /* two meshes, one character: both */
+    { "ANM/BOSS1.XBD", "Nathaniel Payne (boss)", 0 },                 /* the museum, level 3 */
+    { "ANM/BOSS2.XBD", "Eldridge, demon form (boss)", 0 },            /* Civil War Dearborn, level 5 */
+    { "ANM/Boss3.XBD", "Trisha, Deadite Queen (boss)", -1 },           /* Evil Dearborn, level 6; two meshes, one character */
 };
 
 static int file_exists(const char *dir, const char *rel)
@@ -267,7 +352,7 @@ int xbd_scan(const char *dir, xbd_entry *out, int max)
         for (j = 0; j < i && !dup; j++)       /* the same body in the same clothes, under another name */
             if (costume_get(&c, j, &prev) && prev.file == cs.file && prev.object == cs.object && !memcmp(prev.tex, cs.tex, sizeof cs.tex)) dup = 1;
         if (dup) continue;
-        pretty(cs.name, out[n].label, sizeof out[n].label);
+        costume_label(cs.name, out[n].label, sizeof out[n].label);
         snprintf(out[n].file, sizeof out[n].file, "%s", k_crowd_files[cs.file]);
         out[n].object = cs.object; out[n].costume = i;
         n++;
