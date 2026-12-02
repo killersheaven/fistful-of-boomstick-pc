@@ -182,26 +182,26 @@ static void ui_glow(void)
 }
 
 /* word-wrap s into lines no wider than w (logical px) at size sz */
-enum { LINE_MAX = 120, LINES_MAX = 3000 };
-static int wrap(int sz, const char *s, float w, char (*lines)[LINE_MAX], int maxl)
+enum { KHL_LINE_MAX = 120, KHL_LINES_MAX = 3000 };
+static int wrap(int sz, const char *s, float w, char (*lines)[KHL_LINE_MAX], int maxl)
 {
     int n = 0;
-    char cur[LINE_MAX] = "";
+    char cur[KHL_LINE_MAX] = "";
     while (*s && n < maxl) {
         const char *e = s;
-        char word[LINE_MAX], trial[2 * LINE_MAX + 2];
+        char word[KHL_LINE_MAX], trial[2 * KHL_LINE_MAX + 2];
         size_t l;
         if (*s == '\r') { s++; continue; }
-        if (*s == '\n') { snprintf(lines[n++], LINE_MAX, "%s", cur); cur[0] = 0; s++; continue; }
+        if (*s == '\n') { snprintf(lines[n++], KHL_LINE_MAX, "%s", cur); cur[0] = 0; s++; continue; }
         while (*e && *e != ' ' && *e != '\n' && *e != '\r') e++;
-        l = (size_t)(e - s) < LINE_MAX - 1 ? (size_t)(e - s) : LINE_MAX - 1;
+        l = (size_t)(e - s) < KHL_LINE_MAX - 1 ? (size_t)(e - s) : KHL_LINE_MAX - 1;
         memcpy(word, s, l); word[l] = 0;
         snprintf(trial, sizeof trial, "%s%s%s", cur, cur[0] ? " " : "", word);
-        if (ui_text_w(sz, trial) > w && cur[0]) { snprintf(lines[n++], LINE_MAX, "%s", cur); snprintf(cur, sizeof cur, "%s", word); }
-        else snprintf(cur, sizeof cur, "%.*s", LINE_MAX - 1, trial);
+        if (ui_text_w(sz, trial) > w && cur[0]) { snprintf(lines[n++], KHL_LINE_MAX, "%s", cur); snprintf(cur, sizeof cur, "%s", word); }
+        else snprintf(cur, sizeof cur, "%.*s", KHL_LINE_MAX - 1, trial);
         s = e; if (*s == ' ') s++;
     }
-    if (cur[0] && n < maxl) snprintf(lines[n++], LINE_MAX, "%s", cur);
+    if (cur[0] && n < maxl) snprintf(lines[n++], KHL_LINE_MAX, "%s", cur);
     return n;
 }
 
@@ -298,7 +298,7 @@ int khl_run(const khl_game *g)
     int xidx = 0, lsel = 0, ltop = 0;     /* the open list or custom extra; list selection and scroll */
     char read_title_buf[160];
     const char *read_title = "";
-    static char lines[LINES_MAX][LINE_MAX];
+    static char lines[KHL_LINES_MAX][KHL_LINE_MAX];
     const char *keys = getenv("KHL_KEYS"), *shot = getenv("KHL_SHOT");
     float mx = -1, my = -1;
     const int next = g->nextras + 2;      /* + About, Back */
@@ -637,7 +637,7 @@ int khl_run(const khl_game *g)
                 } else {
                     if (x) { t = x->text ? x->text() : NULL; read_title = x->label; }
                     else { t = g->about; read_title = "About this port"; }
-                    if (t && *t) { screen = S_READ; read_top = 0; read_back = S_EXTRAS; nlines = wrap(1, t, 820, lines, LINES_MAX); }
+                    if (t && *t) { screen = S_READ; read_top = 0; read_back = S_EXTRAS; nlines = wrap(1, t, 820, lines, KHL_LINES_MAX); }
                     else khl_message(KHL_NOT_YET, "Nothing to show.");
                 }
                 act = 0;
@@ -690,7 +690,7 @@ int khl_run(const khl_game *g)
                     read_title_buf[0] = 0;
                     if (x->item) x->item(lsel, read_title_buf, sizeof read_title_buf);
                     read_title = read_title_buf; read_back = S_LIST; read_top = 0;
-                    nlines = wrap(1, t, 820, lines, LINES_MAX); screen = S_READ;
+                    nlines = wrap(1, t, 820, lines, KHL_LINES_MAX); screen = S_READ;
                 } else if (x->item_run) {
                     x->item_run(lsel);
                     mx = my = -1;        /* don't let the pointer's old place pick another item */

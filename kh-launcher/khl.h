@@ -42,7 +42,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KHL_VERSION "1.1.0"
+#define KHL_VERSION "1.1.1"
 
 /* The logical canvas every screen is drawn in, scaled to the window. */
 enum { KHL_CANVAS_W = 960, KHL_CANVAS_H = 720 };
