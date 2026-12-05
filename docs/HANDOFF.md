@@ -1,4 +1,4 @@
-# Evil Dead Collection — Fistful of Boomstick PC port: handoff (2026-11-22)
+# Evil Dead Collection — Fistful of Boomstick PC port: handoff (2026-11-22, updated 2026-12-05)
 
 For the next agent (Claude or human). This covers everything done on *Evil Dead: A Fistful of Boomstick* (FoB), plus the shared Killers' Heaven pieces it touched in *Hail to the King* (HttK). It isn't legal advice; see §9.
 
@@ -8,13 +8,10 @@ For the next agent (Claude or human). This covers everything done on *Evil Dead:
 
 | What | Where |
 |---|---|
-| FoB source repo | `killersheaven/fistful-of-boomstick-pc` (**private**, `main`). Author `Killers' Heaven <killersheaven@users.noreply.github.com>`. |
-| HttK repo (separate project) | `killersheaven/hail-to-the-king-pc` (public). PR #2 (branch `splash-screen`): splash screen plus "Unofficial recompilation" wording. **Not merged yet.** |
+| FoB source repo | `killersheaven/fistful-of-boomstick-pc` (public, `main`). Author `Killers' Heaven <killersheaven@users.noreply.github.com>`. |
+| HttK repo (separate project) | `killersheaven/hail-to-the-king-pc` (public). |
 | Toolkit | `sp00nznet/xboxrecomp` **v0.18.0, commit 37b61d5**, plus `patches/xboxrecomp-fob.patch` (all our toolkit changes; regenerate it with `git diff` in the toolkit checkout). |
-| User's PC: FoB folder | `C:\Users\katko\Downloads\Evil Dead - A Fistful of Boomstick (USA, Europe)\` |
-| User's PC: test build | `...\pc-build\`: `Launcher.exe`, `fistful_of_boomstick.exe`, `README.txt`, `settings.ini` (written by the launcher), `debug.ini` (test switches, §6), `log.txt`, `game\` (the user's extracted disc, about 1.1 GB), `dumps\` (test captures; safe to delete). |
-| User's PC: extracted XBE and backup | `...\_recomp_extract\` (`default.xbe`, `files.json`, an old WIP tarball). |
-| HttK folder on the user's PC | `C:\Users\katko\Downloads\Evil Dead - Hail to the King (USA)` — **read-only. The user said "do not mess with the other project here."** Work on HttK through its repo only. |
+| Owner's test PC | The owner tests on their own Windows PC (NVIDIA, fullscreen 2560x1600). The game folder holds the disc image, `pc-build\` (`Launcher.exe`, the exe, `settings.ini`, optional `debug.ini`, `log.txt`, `game\`, `dumps\`) and `_recomp_extract\` (`default.xbe`, `files.json`). The Hail to the King folder there is off limits: change HttK only through its repo. |
 | Technical-discoveries doc | Claude Doc "Fistful of Boomstick — Technical Notes": https://claude.ai/artifact/ER2LcnuATz6LTCeQgHAM4H. It holds status, discoveries and a dated log; updated to 2026-11-21. |
 | Project docs | `claude/distribution-plan.md` (the rules for distributing freely) and this handoff. |
 
@@ -102,7 +99,9 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
 
 ## 4. Status (v0.4.0)
 
-**Working on the user's PC (RTX-class GPU, fullscreen 2560x1600):**
+> **Update 2026-12-05: the world fix is not in this repo.** A test build made on 2026-11-23 (`fistful_of_boomstick_worldfix1.exe`, MD5 `c58872e9cf4595eea1d58f5a47674638`) draws the levels' floors and buildings, but its source was committed in a cloud workspace that was reclaimed before it was pushed. `main` and the v0.4.0 kit still have open problem 1 below. What the fix did is in §5.17, so it can be redone.
+
+**Working on the owner's PC (RTX-class GPU, fullscreen 2560x1600):**
 - **Splash, then the THQ and VIS logo movies, then the attract movie** with "Press START", then the title menu and options.
 - **New game, intro movie, loading, the in-engine intro with subtitles, gameplay:** Ash moves, the shotgun fires, the HUD and pause and inventory menus work.
 - **Locked 60 fps** with up to about 1,000 draws per frame.
@@ -167,9 +166,9 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
     - Groups 0 to 6 hold ten pictures each: concept art of the characters, Deadites, bosses, weapons and Dearborn's streets, shops and museum, often laid out as sketches pinned over a painting. Group 7 holds two pages of VIS team photos (the "Team Gallery" string).
     - Each file is 1,147,180 bytes: an `XMF1` container with one `pict` texture, pixels from byte 300, 640x448 linear X8R8G8B8. That is exactly the legal screen's layout (11).
     - The launcher's **Extras > Art gallery** shows all 72 from the player's disc (`src/launcher/launcher.c`, `gal_*`).
-13. **The game asks for movies the disc doesn't have.**
-    - `Default.xbe` builds movie paths from `D:\XMV\30FPS4X3%s`, `30FPS16X9`, `25FPS4X3` and `25FPS16X9` (0x157E90 and on): NTSC and PAL, 4:3 and widescreen. The USA/Europe disc has only `XMV\30FPS4x3`: `THQ`, `VIS`, `attract`, `intro`, `mid` and `outro` (.xmv, 224 MB).
-    - So the 16:9 and 25 fps movie sets were planned, or cut for space. This may be part of why widescreen mode crashes (8): it probably asks for 16:9 assets that aren't there.
+13. **The disc carries four movie sets and a making-of.** (Corrected 2026-12-05: an earlier version of this note said the disc had only one set; that came from a partial copy of the disc.)
+    - `Default.xbe` builds movie paths from `D:\XMV\30FPS4X3%s`, `30FPS16X9`, `25FPS4X3` and `25FPS16X9` (0x157E90 and on): NTSC and PAL, 4:3 and widescreen. The USA/Europe disc has all four folders, each with `THQ`, `VIS`, `attract`, `intro`, `mid` and `outro`. Both 4:3 folders also hold `making.xmv`, a making-of video of about 429 MB. That is 26 .xmv files, about 1.7 GB, 64% of the disc.
+    - So the 16:9 movies exist, and the widescreen crash (8) is not a missing-asset problem. The launcher's Movies extra doesn't list `making` yet.
     - The movies are played by the XDK's XMV decoder, which is statically linked in the XBE (the `XMV` section), so the port plays them through the game's own code. The launcher's **Extras > Movies** starts the game with `FOB_PLAY_MOVIE=<name>`: the first logo (`THQ.XMV`) is swapped for the chosen movie, and the game closes when it opens `VIS.XMV` (`src/main.c`, `fob_movie_hook`).
     - The XBE also names `\Device\Harddisk0\Partition1\devkit\xbmovie.dat`, a devkit-only movie cache.
 14. **Character models: `ANM/*.XBD`, decoded.** The full byte layout is at the top of `src/launcher/xbd.c`; the main points:
@@ -185,6 +184,12 @@ After the first configure, `./regen.sh` re-lifts and rebuilds `build-win` in one
     - The launcher's **Extras > Models** shows 78 characters from the player's disc: Ash, the three bosses and every distinct costume, under the labels above, turned by hand (`src/launcher/xbd.c`, and `mod_*` in `launcher.c`).
 15. **How the LGPL code couples to the rest** (found while splitting it out, 2026-11-23). The four xemu files call about 40 toolkit functions and read 5 of its variables: the memory map, the interrupt gate, XAudio2 output, WAV capture and the D3D11 PGRAPH back end. The APU's interrupt delivery runs the game's own DirectSound service routine (at 0x00131B29 in FoB) on the guest registers, so it was the one part that touched the exe's thread-locals and needed an accessor (`xbr_guest_reg`).
 16. **An intermittent boot crash also happens without the DLL.** Under Wine with only `default.xbe` in `game/`, about one run in four faults in `sub_001537D3` (in the XPP section, the USB/controller driver) reading guest address 0x7FFFFFFF with ebx = 0xFED00000 (the OHCI registers). Same address in the static and DLL builds; a timing race in the USB bring-up, not yet seen on the real PC.
+17. **Each level's static world is a pre-recorded pushbuffer** (found 2026-11-23; the code for it is lost, see §4).
+    - The game records the level's static geometry once, as about 1.4 MB of NV2A commands, and replays it every frame through `D3DDevice_RunPushBuffer` (0x000E3A80), which JUMPs into the block. The block holds hundreds of fixup hops.
+    - The toolkit's pushbuffer walker gave up after 16 hops, so the whole block was skipped and only live draws showed: Ash, light cones, signs, the distant hills. That is the black floor and missing buildings. Following the jump into the block and back gave 1,335 world runs in the test run instead of 0, and a textured street, sidewalks and buildings.
+    - The same build also fixed a method whose data straddled two kickoffs (it desynced the walker), a clear that covered only the left half of the 1280x480 back buffer, and added texture-cache eviction for the slowdown in long play.
+    - It added `src/gpu/fob_soft.c` (`FOB_SOFT_D3D=1`), a CPU model of the D3D11 back end for testing on Linux, with `FOB_SOFT_DUMP=<prefix>` (dumps a BMP, a per-pixel draw-id map and a per-draw log while `<prefix>.on` exists) and `FOB_SOFT_LAZY=1` (rasterise only dumped frames).
+    - A 10-minute cloud run with the world drawn kept memory flat at about 490 MB. The slowdown has not been re-tested on Windows since.
 
 ---
 
@@ -203,17 +208,16 @@ The device shell can't delete files without permission. Overwrite in place, or a
 
 ---
 
-## 7. How the user works
+## 7. Working with the owner
 
-- **Tests on his own Windows PC:** fullscreen, about 2560x1600, NVIDIA. He reports in short messages ("done", "still dark") and is quick to run tests. Ask for focused runs: say exactly what to do and how long, then read `log.txt` and `dumps\` yourself through the device bridge.
-- **Usage limits reset around 21:10 local time (America/Chicago).** When he says he's about to run out, ship whatever works.
+- **Testing:** the owner tests on a Windows PC (fullscreen, about 2560x1600, NVIDIA) and is quick to run tests. Ask for focused runs: say exactly what to do and how long, then read `log.txt` and `dumps\`.
 - **Wants:**
-  - Killers' Heaven credit everywhere.
+  - Killers' Heaven credit everywhere (`killersheaven` on GitHub).
   - The **grey splash style**.
   - No "PC" in credit lines.
   - Free distribution eventually, possibly after contacting the rights holders.
   - One **Evil Dead Collection** launcher for all the games in the end.
-- **Don't touch his HttK folder.** Change HttK through its repo, on a branch, with a PR.
+- **Hail to the King** is changed only through its own repo, on a branch, with a PR.
 
 ---
 
@@ -238,8 +242,8 @@ The device shell can't delete files without permission. Overwrite in place, or a
 
 ## 10. Next steps
 
-1. **Read the 175 texture dumps and the draw log** from the user's PC, then fix the black ground and the flat walls.
-2. **Merge HttK PR #2** (the user's call), then regenerate HttK's HD legal-screen texture without "PC". That needs the original texture from the disc.
+1. **Redo the world fix** (§5.17) on `main`: follow the recorded world pushbuffer, the split-method and half-width-clear fixes, texture-cache eviction, and `fob_soft.c`. Then a long-play slowdown test on Windows.
+2. **Add `making.xmv` to the Movies extra** (§5.13).
 3. **The attract-demo hang.**
 4. **Keyboard glyphs.**
 5. **Widescreen.**
