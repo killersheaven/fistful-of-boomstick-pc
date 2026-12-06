@@ -1,0 +1,29 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Evil Dead: A Fistful of Boomstick",
+  "system": "Xbox",
+  "type": "recomp",
+  "project": "Evil Dead: A Fistful of Boomstick, native PC port",
+  "status": "in-progress",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "xboxrecomp",
+  "approach": "Static recompilation of the Xbox default.xbe to C with xboxrecomp, plus a Direct3D 11 renderer that ports the NV2A register combiners to HLSL; built on the player's own machine from their own disc.",
+  "original": {
+    "region": "USA, Europe"
+  },
+  "maintainers": [
+    {
+      "name": "killersheaven",
+      "link": "https://github.com/killersheaven"
+    }
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/killersheaven/fistful-of-boomstick-pc/releases"
+    }
+  ],
+  "notes": "Boots through logos, movies and menus into gameplay with sound and input at 60 fps on Windows. Needs your own Xbox disc image (USA/Europe). Level floors and buildings don't draw yet on main; that fix is being redone. Widescreen is disabled for now."
+}
